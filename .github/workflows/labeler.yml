@@ -40,11 +40,33 @@ jobs:
               { max: Infinity, label: 'size/xl' },
             ];
 
-            const { data: pr } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.issue.number,
-            });
+            const withRetry = async (fn, retries = 3, delayMs = 1000) => {
+              let lastError;
+              for (let attempt = 1; attempt <= retries; attempt++) {
+                try {
+                  return await fn();
+                } catch (err) {
+                  lastError = err;
+                  if (attempt < retries) {
+                    core.warning(
+                      `GitHub API call failed (attempt ${attempt}/${retries}): ${err.message}. Retrying...`,
+                    );
+                    await new Promise((resolve) =>
+                      setTimeout(resolve, delayMs * attempt),
+                    );
+                  }
+                }
+              }
+              throw lastError;
+            };
+
+            const { data: pr } = await withRetry(() =>
+              github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.issue.number,
+              }),
+            );
 
             const totalChanges = pr.additions + pr.deletions;
             const sizeLabel = SIZE_THRESHOLDS.find((t) => totalChanges <= t.max).label;
@@ -57,20 +79,24 @@ jobs:
             // across multiple pushes that cross a threshold.
             for (const label of allSizeLabels) {
               if (label !== sizeLabel && existingLabels.includes(label)) {
-                await github.rest.issues.removeLabel({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: context.issue.number,
-                  name: label,
-                });
+                await withRetry(() =>
+                  github.rest.issues.removeLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: context.issue.number,
+                    name: label,
+                  }),
+                );
               }
             }
 
             if (!existingLabels.includes(sizeLabel)) {
-              await github.rest.issues.addLabels({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number,
-                labels: [sizeLabel],
-              });
+              await withRetry(() =>
+                github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  labels: [sizeLabel],
+                }),
+              );
             }
