@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- Repaired `ReceiveForm` and `SendForm` in the default template, which contained unresolved merge splices and did not compile.
 - `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
 - `nextellar add-contract <name>` scaffolds a Soroban contract with bindings and a hook (TypeScript projects). (#1482)
 - `TrustlineManager` component in the default template. (#1464)
