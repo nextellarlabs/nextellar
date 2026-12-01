@@ -1,15 +1,22 @@
-version: '3.8'
-
 services:
+  app:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    command: sleep infinity
+    volumes:
+      - .:/workspaces/app:cached
+    depends_on:
+      - stellar-local
+
   stellar-local:
     image: stellar/quickstart:latest
-    container_name: stellar-local-standalone
     command: --standalone --enable-soroban-rpc
     ports:
-      - "8000:8000"   # Horizon REST API
-      - "8001:8001"   # Soroban RPC endpoint
-      - "11625:11625" # Stellar Core P2P
-      - "11626:11626" # Stellar Core HTTP
+      - "8000:8000"
+      - "8001:8001"
+      - "11625:11625"
+      - "11626:11626"
     environment:
       - LOG_LEVEL=info
     volumes:
