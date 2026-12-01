@@ -13,6 +13,13 @@ export const en = {
     copy: 'Copy',
     copied: 'Copied',
   },
+  assetPicker: {
+    label: 'Asset',
+    list: 'Available assets',
+    native: 'Native asset',
+    issuer: 'Issuer: {issuer}',
+    noResults: 'No matching assets',
+  },
   nav: {
     home: 'Home',
     dashboard: 'Dashboard',
@@ -27,5 +34,12 @@ export const en = {
   home: {
     title: 'Welcome to Nextellar',
     subtitle: 'A scaffold for building on Stellar.',
+  },
+  toast: {
+    notifications: 'Transaction notifications',
+    success: 'Transaction confirmed',
+    error: 'Transaction failed',
+    viewInExplorer: 'View in explorer',
+    dismiss: 'Dismiss',
   },
 } as const;
