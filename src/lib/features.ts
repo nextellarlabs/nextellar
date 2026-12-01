@@ -19,6 +19,12 @@ export interface FeatureDef {
   kind?: FeatureKind;
 }
 
+/** Imported by the default template's Horizon hooks. */
+const HORIZON_ERROR_LIBS = [
+  "lib/horizon-errors.ts",
+  "lib/stellarResultCodes.ts",
+];
+
 const FEATURES: Record<string, FeatureDef> = {
   wallet: {
     id: "wallet",
@@ -30,6 +36,7 @@ const FEATURES: Record<string, FeatureDef> = {
       "lib/stellar-wallet-kit.ts",
       "hooks/useStellarWallet.ts",
       "lib/memo.ts",
+      ...HORIZON_ERROR_LIBS,
     ],
     dependsOn: [],
     npmDependencies: [
@@ -40,35 +47,39 @@ const FEATURES: Record<string, FeatureDef> = {
   balances: {
     id: "balances",
     description: "Account balances: useStellarBalances hook",
-    files: ["hooks/useStellarBalances.ts"],
+    files: ["hooks/useStellarBalances.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   payments: {
     id: "payments",
     description: "Send payments: useStellarPayment hook",
-    files: ["hooks/useStellarPayment.ts"],
+    files: ["hooks/useStellarPayment.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   history: {
     id: "history",
     description: "Transaction history: useTransactionHistory hook",
-    files: ["hooks/useTransactionHistory.ts"],
+    files: ["hooks/useTransactionHistory.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: [],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   trustlines: {
     id: "trustlines",
     description: "Trust lines: useTrustlines hook",
-    files: ["hooks/useTrustlines.ts"],
+    files: ["hooks/useTrustlines.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   defi: {
     id: "defi",
     description: "DEX / order book: useOfferBook and useTrustlines",
-    files: ["hooks/useOfferBook.ts", "hooks/useTrustlines.ts"],
+    files: [
+      "hooks/useOfferBook.ts",
+      "hooks/useTrustlines.ts",
+      ...HORIZON_ERROR_LIBS,
+    ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
