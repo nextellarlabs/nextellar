@@ -50,10 +50,16 @@ export interface MockWalletState {
   balances: MockBalance[];
   accounts: MockWalletAccount[];
   currentAccountIndex: number;
-  connect: () => Promise<void>;
+  connect: (walletId?: string) => Promise<void>;
   disconnect: () => void;
   refreshBalances: () => Promise<void>;
   switchAccount: (address: string) => Promise<void>;
+  /** See WalletProvider's own WalletContextState (#911). */
+  getWallets?: () => Promise<
+    Array<{ id: string; name: string; icon: string; isAvailable: boolean; url?: string }>
+  >;
+  /** See WalletProvider's own WalletContextState (#910). */
+  reconnecting?: boolean;
   /** See WalletProvider's own WalletContextState (#1072). */
   walletNetworkPassphrase?: string;
   networkMismatch?: boolean;
@@ -85,10 +91,6 @@ export function isUnsignedFeeBumpResult(
 
 export const WalletContext = createContext<WalletContextState | undefined>(undefined);
 
-/** Mirrors WalletProvider's type guard so components that import it (SendForm) work under the mock. */
-export function isUnsignedFeeBumpResult(value: unknown): boolean {
-  return (value as { requiresSponsorSignature?: unknown } | null)?.requiresSponsorSignature === true;
-}
 export const WalletConfigContext = createContext<unknown>(undefined);
 
 export function useWalletConfig() {
