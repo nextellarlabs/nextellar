@@ -62,6 +62,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useOfferBook` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `usePathPayment` |  |  | yes |  |  |  |  |  |  |  |  |
 | `usePrefersReducedMotion` |  | yes | yes |  | yes |  | yes |  | yes | yes |  |
+| `useSep12Kyc` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep24Interactive` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useSep30Recovery` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
 | `useSep38Quote` |  | yes | yes |  | yes |  | yes |  | yes |  |  |

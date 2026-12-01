@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `useSep12Kyc` hook (SEP-12 customer status and field/file submission) in the default template. (#1449)
 - `useBumpSequence` hook in the default template, with a wallet-signing flow. (#1443)
 - Repaired `ReceiveForm` and `SendForm` in the default template, which contained unresolved merge splices and did not compile.
 - `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
