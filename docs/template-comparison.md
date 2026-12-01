@@ -47,6 +47,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 
 | Hook | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `useAccountEffects` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useClipboard` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `useContractDeploy` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useContractEventHistory` |  | yes |  |  | yes |  | yes |  | yes |  |  |

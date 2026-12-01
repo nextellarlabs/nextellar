@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `useAccountEffects` hook in the default template, with effects streaming. (#1456)
 - `useCreateClaimableBalance` hook in the default template. (#1438)
 - Network status indicator for Horizon/Soroban RPC that pauses polling hooks while a backend is down. (#1502)
 - Localized `AssetPicker` component in the default template. (#1463)
