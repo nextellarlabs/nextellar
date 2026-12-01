@@ -11,6 +11,9 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `lib/horizon-errors.ts` in the default template classifies Horizon failures
+  into a typed `HorizonError`, used by the Horizon hooks and copied by
+  `nextellar add`. Rate limits now report their own message. (#1501)
 - `--with-devcontainer` adds a Dev Container (Node, Rust, Stellar CLI) with a
   local Stellar network via Docker Compose. The Dev Container and
   `docker-compose.local-stellar.yml` files that the default and minimal templates
