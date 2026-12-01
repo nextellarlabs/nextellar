@@ -13,6 +13,13 @@ export const en = {
     copy: 'Copy',
     copied: 'Copied',
   },
+  assetPicker: {
+    label: 'Asset',
+    list: 'Available assets',
+    native: 'Native asset',
+    issuer: 'Issuer: {issuer}',
+    noResults: 'No matching assets',
+  },
   nav: {
     home: 'Home',
     dashboard: 'Dashboard',
@@ -77,5 +84,12 @@ export const en = {
     actionErrorFallback: 'Trustline update failed.',
     removeAriaLabel: 'Remove {asset} trustline',
     refreshAriaLabel: 'Refresh trustlines',
+  },
+  toast: {
+    notifications: 'Transaction notifications',
+    success: 'Transaction confirmed',
+    error: 'Transaction failed',
+    viewInExplorer: 'View in explorer',
+    dismiss: 'Dismiss',
   },
 } as const;
