@@ -20,7 +20,7 @@ export interface FeatureDef {
 }
 
 /** Imported by the default template's Horizon hooks. */
-const HORIZON_ERROR_LIBS = [
+export const HORIZON_ERROR_LIBS = [
   "lib/horizon-errors.ts",
   "lib/stellarResultCodes.ts",
 ];

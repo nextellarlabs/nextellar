@@ -1,6 +1,6 @@
 import path from "node:path";
 import fs from "fs-extra";
-import { getFeature, getFeatureIds } from "./features.js";
+import { getFeature, getFeatureIds, HORIZON_ERROR_LIBS } from "./features.js";
 import { defaultTemplatesRoot, getTemplate } from "./templates.js";
 
 export interface StatusUsage {
@@ -90,11 +90,10 @@ export async function collectStatusUsage(
   const features = getFeatureIds()
     .filter((id) => {
       const files = getFeature(id)?.files ?? [];
-      // Some starters have wallet support without the optional memo helper.
-      const required =
-        id === "wallet"
-          ? files.filter((file) => file !== "lib/memo.ts")
-          : files;
+      // Support libraries are not what identifies a feature, and some starters
+      // have the hooks (or wallet support) without them.
+      const optional = [...HORIZON_ERROR_LIBS, "lib/memo.ts"];
+      const required = files.filter((file) => !optional.includes(file));
       return (
         required.length > 0 &&
         required.every((file) => {
