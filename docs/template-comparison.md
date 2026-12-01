@@ -21,6 +21,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `BalanceDisplay` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `ContractCallForm` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `ContractCallPreview` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `ContractEventFeed` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `CopyButton` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `CounterDemo` |  |  | yes |  | yes | yes | yes |  |  |  |  |
 | `DisconnectConfirmDialog` |  | yes |  |  | yes |  |  |  |  |  |  |

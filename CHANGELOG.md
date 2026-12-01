@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
 - `nextellar add-contract <name>` scaffolds a Soroban contract with bindings and a hook (TypeScript projects). (#1482)
 - `TrustlineManager` component in the default template. (#1464)
 - `useAccountEffects` hook in the default template, with effects streaming. (#1456)
