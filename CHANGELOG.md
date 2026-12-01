@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `useBumpSequence` hook in the default template, with a wallet-signing flow. (#1443)
 - Repaired `ReceiveForm` and `SendForm` in the default template, which contained unresolved merge splices and did not compile.
 - `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
 - `nextellar add-contract <name>` scaffolds a Soroban contract with bindings and a hook (TypeScript projects). (#1482)
