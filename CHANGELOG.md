@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- Network status indicator for Horizon/Soroban RPC that pauses polling hooks while a backend is down. (#1502)
 - Localized `AssetPicker` component in the default template. (#1463)
 - Localized transaction toasts (`ToastProvider`, `useToast`) in the default template. (#1475)
 - `lib/horizon-errors.ts` in the default template classifies Horizon failures

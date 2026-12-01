@@ -20,6 +20,13 @@ export interface FeatureDef {
 }
 
 /** Imported by the default template's Horizon hooks. */
+/** Files hooks import that do not themselves identify a feature. */
+export const SUPPORT_FILES = [
+  "lib/horizon-errors.ts",
+  "lib/stellarResultCodes.ts",
+  "contexts/NetworkStatusContext.ts",
+];
+
 export const HORIZON_ERROR_LIBS = [
   "lib/horizon-errors.ts",
   "lib/stellarResultCodes.ts",
@@ -47,7 +54,11 @@ const FEATURES: Record<string, FeatureDef> = {
   balances: {
     id: "balances",
     description: "Account balances: useStellarBalances hook",
-    files: ["hooks/useStellarBalances.ts", ...HORIZON_ERROR_LIBS],
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useStellarBalances.ts",
+      ...HORIZON_ERROR_LIBS,
+    ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
@@ -76,6 +87,7 @@ const FEATURES: Record<string, FeatureDef> = {
     id: "defi",
     description: "DEX / order book: useOfferBook and useTrustlines",
     files: [
+      "contexts/NetworkStatusContext.ts",
       "hooks/useOfferBook.ts",
       "hooks/useTrustlines.ts",
       ...HORIZON_ERROR_LIBS,
@@ -86,7 +98,11 @@ const FEATURES: Record<string, FeatureDef> = {
   contracts: {
     id: "contracts",
     description: "Soroban contracts: useSorobanContract, useSorobanEvents",
-    files: ["hooks/useSorobanContract.ts", "hooks/useSorobanEvents.ts"],
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useSorobanContract.ts",
+      "hooks/useSorobanEvents.ts",
+    ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },

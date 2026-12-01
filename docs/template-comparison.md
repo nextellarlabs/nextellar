@@ -28,6 +28,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `ErrorBoundary` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `LoadingBoundary` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
 | `NetworkMismatchBanner` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
+| `NetworkStatusIndicator` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `NetworkSwitcher` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `ReceiveForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `SendForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |

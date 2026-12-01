@@ -7,6 +7,7 @@ import ora from "ora";
 import {
   getFeature,
   resolveFeatureWithDeps,
+  SUPPORT_FILES,
   type FeatureDef,
 } from "./features.js";
 import { detectPackageManager } from "./install.js";
@@ -214,10 +215,7 @@ interface FeatureCopyReport {
   missing: string[];
 }
 
-const TS_ONLY_LIBS = new Set([
-  "lib/horizon-errors.ts",
-  "lib/stellarResultCodes.ts",
-]);
+const TS_ONLY_LIBS = new Set(SUPPORT_FILES);
 
 /**
  * Add a single feature: copy its files and record npm deps. Does not install deps.
