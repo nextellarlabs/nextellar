@@ -269,6 +269,9 @@ Cookbook: deploying and upgrading a Soroban contract end-to-end:
 Cookbook: depositing into and withdrawing from liquidity pools:  
 🔗 [docs/cookbook/liquidity-pools.md](docs/cookbook/liquidity-pools.md)
 
+Cookbook index & path payments (`usePathPayment` strict-send/receive + slippage):  
+🔗 [docs/cookbook/README.md](docs/cookbook/README.md) · [docs/cookbook/usePathPayment.md](docs/cookbook/usePathPayment.md)
+
 ---
 
 ## 🚀 Backend & Stellar Wave Routes
