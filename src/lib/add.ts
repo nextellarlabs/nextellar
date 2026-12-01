@@ -214,6 +214,11 @@ interface FeatureCopyReport {
   missing: string[];
 }
 
+const TS_ONLY_LIBS = new Set([
+  "lib/horizon-errors.ts",
+  "lib/stellarResultCodes.ts",
+]);
+
 /**
  * Add a single feature: copy its files and record npm deps. Does not install deps.
  */
@@ -232,6 +237,15 @@ async function addFeatureFiles(
   };
 
   for (const rel of feature.files) {
+    // The JavaScript hooks don't import these TypeScript-only libraries, so
+    // don't drop a stray .ts file into a JavaScript project.
+    if (
+      template.name.startsWith("js-") &&
+      TS_ONLY_LIBS.has(rel) &&
+      !(await findInTemplate(template.dir, rel))
+    ) {
+      continue;
+    }
     const {
       result,
       path: p,
