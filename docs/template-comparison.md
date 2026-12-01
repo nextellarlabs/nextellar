@@ -50,6 +50,8 @@ Story files (`*.stories.*`) are not components and are omitted.
 | Hook | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `useAccountEffects` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAssetIssuerTools` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useBumpSequence` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useClipboard` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `useContractDeploy` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useContractEventHistory` |  | yes |  |  | yes |  | yes |  | yes |  |  |
@@ -61,6 +63,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useOfferBook` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `usePathPayment` |  |  | yes |  |  |  |  |  |  |  |  |
 | `usePrefersReducedMotion` |  | yes | yes |  | yes |  | yes |  | yes | yes |  |
+| `useSep12Kyc` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep24Interactive` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useSep30Recovery` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
 | `useSep38Quote` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
