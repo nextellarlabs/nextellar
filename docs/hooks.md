@@ -275,6 +275,70 @@ function History({ publicKey }) {
 }
 ```
 
+### `useAccountEffects(publicKey, options?)`
+
+Fetches, paginates, and optionally streams Horizon account effects (trades, trustline changes, signer changes, account credits/debits) for a specified account.
+
+**Signature:**
+```typescript
+function useAccountEffects(
+  publicKey?: string | null,
+  options?: UseAccountEffectsOptions,
+): AccountEffectsState
+```
+
+**Options:**
+- `horizonUrl` (string, optional): Horizon server URL. Falls back to `useWalletConfig()?.horizonUrl` or `'https://horizon-testnet.stellar.org'`.
+- `network` (`'TESTNET' | 'PUBLIC'`, optional): Selects the network passphrase. Defaults to `'TESTNET'`.
+- `pageSize` (number, optional): Number of effect records per page. Defaults to `10`.
+- `order` (`'asc' | 'desc'`, optional): Sort order. Defaults to `'desc'`.
+- `enableStreaming` (boolean, optional): When `true`, subscribes to live Horizon SSE effect updates via `useHorizonStreaming`. Defaults to `false`.
+- `pollIntervalMs` (number, optional): Polling fallback interval (ms) when SSE streaming is unavailable.
+
+**Returns:**
+An object containing:
+- `effects` (`AccountEffect[]`): Typed effect records (`trade`, `trustline_created`, `trustline_removed`, `trustline_updated`, `trustline_flags_updated`, `signer_created`, `signer_removed`, `signer_updated`, `account_created`, `account_credited`, `account_debited`, `account_thresholds_updated`, `account_flags_updated`, plus a fallback record type).
+- `loading` (boolean): True while fetching effects.
+- `error` (`Error | null`): Any error encountered during fetching.
+- `hasMore` (boolean): True when another page of effects can be loaded.
+- `streaming` (boolean): True when an active Horizon SSE stream is connected.
+- `polling` (boolean): True when live updates are using the polling fallback.
+- `networkPassphrase` (string): Active Stellar network passphrase.
+- `fetchNextPage` (`() => Promise<void>`): Loads the next page using Horizon cursor pagination.
+- `refresh` (`() => Promise<void>`): Re-fetches effects from the beginning.
+- `stopStreaming` (`() => void`): Stops the active stream or polling fallback.
+
+**Example:**
+```tsx
+import { useAccountEffects } from '@/hooks/useAccountEffects';
+
+function AccountEffectsFeed({ publicKey }: { publicKey?: string }) {
+  const { effects, loading, error, hasMore, fetchNextPage, refresh } =
+    useAccountEffects(publicKey, { pageSize: 10, enableStreaming: true });
+
+  if (loading && effects.length === 0) return <p>Loading effects...</p>;
+  if (error) return <p>Error: {error.message}</p>;
+
+  return (
+    <div>
+      <button onClick={refresh} disabled={loading}>Refresh</button>
+      <ul>
+        {effects.map((effect) => (
+          <li key={effect.id}>
+            {effect.type} — {effect.created_at}
+          </li>
+        ))}
+      </ul>
+      {hasMore && (
+        <button onClick={fetchNextPage} disabled={loading}>
+          Load More
+        </button>
+      )}
+    </div>
+  );
+}
+```
+
 ---
 
 ## Trustline Hooks
@@ -313,6 +377,70 @@ function AddTrustline() {
     <button onClick={handleAdd} disabled={loading}>
       Add USDC Trustline
     </button>
+  );
+}
+```
+
+---
+
+## Claimable Balance Hooks
+
+### `useCreateClaimableBalance(options?)`
+
+Builds and submits Stellar `createClaimableBalance` transactions with one or more claimants and composable time predicates (`unconditional`, `absBefore`, `relBefore`, `not`, `and`, `or`). Validates asset, 7-decimal amount, and claimant addresses before loading the source account from Horizon.
+
+**Signature:**
+```typescript
+function useCreateClaimableBalance(options?: UseCreateClaimableBalanceOptions): UseCreateClaimableBalanceReturn
+```
+
+**Options:**
+- `horizonUrl` (string, optional): Horizon server URL. Falls back to `WalletProvider` config or `'https://horizon-testnet.stellar.org'`.
+- `network` (`'TESTNET' | 'PUBLIC'`, optional): Selects the network passphrase. Defaults to `'TESTNET'`.
+
+**Returns:**
+- `buildCreateClaimableBalanceXDR(params)`: Validates inputs, loads `params.source` from Horizon, and resolves with the unsigned transaction XDR.
+- `submitSignedXDR(signedXdrBase64)`: Submits a signed transaction XDR to Horizon and resolves with `{ success, txHash?, raw?, error?, resultCodes? }`.
+- `signAndSubmitWithSecret(params)`: **Development only.** Builds, signs with `params.secret`, and submits the transaction.
+- `loading` (boolean): True while building or submitting.
+- `error` (Error | null): Error from the most recent operation.
+- `reset()`: Clears `error`.
+
+**Example:**
+```tsx
+import { useCreateClaimableBalance } from '@/hooks/useCreateClaimableBalance';
+
+function CreateEscrow({ source, recipient }: { source: string; recipient: string }) {
+  const { buildCreateClaimableBalanceXDR, loading, error } = useCreateClaimableBalance({
+    network: 'TESTNET',
+  });
+
+  const handleCreate = async () => {
+    const xdr = await buildCreateClaimableBalanceXDR({
+      source,
+      asset: 'XLM',
+      amount: '50.0000000',
+      claimants: [
+        {
+          destination: recipient,
+          predicate: {
+            type: 'and',
+            left: { type: 'not', predicate: { type: 'relBefore', seconds: 3600 } },
+            right: { type: 'absBefore', timestamp: 1900000000 },
+          },
+        },
+      ],
+    });
+    // Hand `xdr` to your wallet adapter for signing, then pass to submitSignedXDR(signedXdr)
+  };
+
+  return (
+    <div>
+      <button onClick={handleCreate} disabled={loading}>
+        Create Claimable Balance
+      </button>
+      {error && <p>{error.message}</p>}
+    </div>
   );
 }
 ```
@@ -567,6 +695,55 @@ function Deposit({ transferServer, jwt, account }: { transferServer: string; jwt
 }
 ```
 
+### `useSep12Kyc(options)`
+
+Reads customer KYC status and submits SEP-9 fields/files to an anchor's [SEP-12](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0012.md) `KYC_SERVER`. No request is made on mount. Both calls require a SEP-10 JWT; SEP-12 is an anchor HTTP API and does not build Stellar transactions or require a network passphrase.
+
+**Signature:**
+```typescript
+function useSep12Kyc(options: UseSep12KycOptions): UseSep12KycReturn
+```
+
+**Options:**
+- `kycServer` (string, required): The anchor's SEP-12 base URL.
+- `authToken` (string, required): SEP-10 JWT sent as `Authorization: Bearer`.
+- `fetchImpl` (`typeof fetch`, optional): Custom fetch implementation, e.g. for tests.
+
+**Returns:**
+- `getCustomer(params)`: `GET /customer` with optional `account` or customer `id` (the anchor can infer customer identity from the SEP-10 JWT), and optional `type`, `transactionId`, `memo`, `memoType` and `lang`.
+- `submitCustomerInfo(params)`: `PUT /customer` with `fields` and/or `files` as SEP-12 multipart form data. File values use `{ name, contentType, data }`, where `data` is base64 without a data-URL prefix; it is sent as a binary part under the corresponding field name.
+- `customer`: The most recently returned SEP-12 customer record.
+- `status`: The customer's `NEEDS_INFO`, `PROCESSING`, `ACCEPTED` or `REJECTED` status, populated by `getCustomer`. SEP-12 PUT responses may contain only a customer ID, so call `getCustomer` to read status after submission.
+- `fields`: The fields the anchor currently requests.
+- `loading` (boolean), `error` (`Error | null`), and `reset()`.
+
+**Example:**
+```tsx
+import { useSep12Kyc } from '@/hooks/useSep12Kyc';
+
+function VerifyCustomer({ kycServer, jwt, account }: { kycServer: string; jwt: string; account: string }) {
+  const { getCustomer, submitCustomerInfo, status, fields, loading, error } = useSep12Kyc({
+    kycServer,
+    authToken: jwt,
+  });
+
+  return (
+    <div>
+      <button disabled={loading} onClick={() => getCustomer({ account })}>Check KYC</button>
+      {status === 'NEEDS_INFO' && (
+        <button disabled={loading} onClick={() => submitCustomerInfo({
+          account,
+          fields: { first_name: 'Ada', last_name: 'Lovelace' },
+        })}>Submit requested details</button>
+      )}
+      {Object.keys(fields).map((field) => <p key={field}>{field}: {fields[field].description}</p>)}
+      {status && <p>KYC status: {status}</p>}
+      {error && <p>{error.message}</p>}
+    </div>
+  );
+}
+```
+
 ### `useSep24Interactive(options?)`
 
 Runs the [SEP-24](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0024.md) hosted deposit/withdraw flow:
@@ -674,6 +851,91 @@ if (multisig.thresholdMet) await server.submitTransaction(TransactionBuilder.fro
 
 Limitation: only the transaction source account's signers are evaluated.
 Operations with a different `source` also need that account's threshold.
+
+---
+
+## Asset Issuer Hooks
+
+### `useAssetIssuerTools(issuerPublicKey, options)`
+
+Provides transaction builders and submission helpers for Stellar asset issuer operations: updating account authorization flags (`setOptions`), clawing back issued asset balances (`clawback`), and updating holder trustline flags (`setTrustLineFlags`).
+
+Uses the same `loading`, `error`, and network-passphrase conventions as `useTrustlines` and `useStellarPayment`. Refuses irreversible flag changes (such as `AUTH_IMMUTABLE`) unless `confirmIrreversible: true` is explicitly passed.
+
+**Signature:**
+```typescript
+function useAssetIssuerTools(
+  issuerPublicKey?: string | null,
+  options?: { horizonUrl?: string; network?: 'TESTNET' | 'PUBLIC' }
+): AssetIssuerToolsState
+```
+
+**Parameters:**
+- `issuerPublicKey` (string | null, optional): Public key of the asset issuer account.
+- `options.horizonUrl` (string, optional): Horizon server URL. Falls back to `WalletProvider` config, then `'https://horizon-testnet.stellar.org'`.
+- `options.network` (`'TESTNET' | 'PUBLIC'`, optional): Network used for the transaction passphrase. Defaults to `'TESTNET'`.
+
+**Returns:**
+An object containing:
+- `loading` (boolean): True while building or submitting a transaction.
+- `error` (Error | null): Last error encountered during validation, building, or submission.
+- `clearError` (`() => void`): Clears the current `error` state.
+- `buildSetFlagsXDR` (`(params: SetFlagsParams) => Promise<string>`): Builds an unsigned `setOptions` XDR to set/clear `AUTH_REQUIRED`, `AUTH_REVOCABLE`, `AUTH_IMMUTABLE`, or `AUTH_CLAWBACK_ENABLED`. Throws if `AUTH_IMMUTABLE` is requested without `confirmIrreversible: true`.
+- `buildClawbackXDR` (`(params: ClawbackParams) => Promise<string>`): Builds an unsigned `clawback` XDR to reclaim an issued asset balance from a holder account.
+- `buildSetTrustLineFlagsXDR` (`(params: SetTrustLineFlagsParams) => Promise<string>`): Builds an unsigned `setTrustLineFlags` XDR to set or clear `authorized`, `authorizedToMaintainLiabilities`, or `clawbackEnabled` on a trustor's trustline.
+- `submitSignedXDR` (`(signedXdrBase64: string) => Promise<IssuerOperationResult>`): Submits a wallet-signed XDR to Horizon and decodes Stellar result codes on failure.
+- `submitWithSecret` (`(xdr: string, secret: string) => Promise<IssuerOperationResult>`): Development-only helper to sign and submit an unsigned XDR with a local secret key.
+
+**Example:**
+```tsx
+import { useAssetIssuerTools } from '@/hooks/useAssetIssuerTools';
+
+function IssuerControls({ issuerPublicKey, holderPublicKey }: { issuerPublicKey: string; holderPublicKey: string }) {
+  const {
+    loading,
+    error,
+    buildSetFlagsXDR,
+    buildSetTrustLineFlagsXDR,
+    buildClawbackXDR,
+    submitSignedXDR,
+  } = useAssetIssuerTools(issuerPublicKey, { network: 'TESTNET' });
+
+  const enableClawback = async () => {
+    const xdr = await buildSetFlagsXDR({
+      setFlags: ['AUTH_REVOCABLE', 'AUTH_CLAWBACK_ENABLED'],
+    });
+    // Sign `xdr` with the issuer's wallet, then submit:
+    // await submitSignedXDR(signedXdr);
+  };
+
+  const authorizeHolder = async () => {
+    const xdr = await buildSetTrustLineFlagsXDR({
+      trustor: holderPublicKey,
+      assetCode: 'USDC',
+      flags: { authorized: true },
+    });
+    return xdr;
+  };
+
+  const clawbackTokens = async () => {
+    const xdr = await buildClawbackXDR({
+      assetCode: 'USDC',
+      from: holderPublicKey,
+      amount: '10',
+    });
+    return xdr;
+  };
+
+  return (
+    <div>
+      {error && <p role="alert">{error.message}</p>}
+      <button disabled={loading} onClick={enableClawback}>Enable Clawback</button>
+      <button disabled={loading} onClick={authorizeHolder}>Authorize Holder</button>
+      <button disabled={loading} onClick={clawbackTokens}>Clawback 10 USDC</button>
+    </div>
+  );
+}
+```
 
 ---
 

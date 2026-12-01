@@ -71,6 +71,17 @@ describe('useStellarAccount', () => {
     expect(mockHorizonCall).toHaveBeenCalledTimes(2);
   });
 
+  it('accepts an account that has no home domain (Horizon omits the field)', async () => {
+    const { home_domain: _omitted, ...withoutHomeDomain } = accountResponse;
+    mockHorizonCall.mockResolvedValue(withoutHomeDomain);
+
+    const { result } = renderHook(() => useStellarAccount(publicKey));
+
+    await waitFor(() => expect(result.current.account?.account_id).toBe(publicKey));
+    expect(result.current.account?.home_domain).toBe('');
+    expect(result.current.error).toBeNull();
+  });
+
   it('treats an unfunded account as an empty result without an error', async () => {
     mockHorizonCall.mockRejectedValue(
       Object.assign(new Error('Not Found'), { response: { status: 404 } }),

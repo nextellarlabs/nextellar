@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { WalletProvider, ThemeProvider } from "@/contexts";
+import { I18nProvider, NetworkStatusProvider, ThemeProvider, WalletProvider } from "@/contexts";
 import ErrorBoundary from "@/components/ErrorBoundary";
+import NetworkStatusIndicator from "@/components/NetworkStatusIndicator";
+import { ToastProvider } from "@/components/ToastProvider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -44,9 +46,16 @@ export default function RootLayout({
       >
         <ErrorBoundary>
           <ThemeProvider>
-            <WalletProvider>
-              {children}
-            </WalletProvider>
+            <I18nProvider>
+              <ToastProvider>
+                <WalletProvider>
+                  <NetworkStatusProvider>
+                    <NetworkStatusIndicator />
+                    {children}
+                  </NetworkStatusProvider>
+                </WalletProvider>
+              </ToastProvider>
+            </I18nProvider>
           </ThemeProvider>
         </ErrorBoundary>
       </body>

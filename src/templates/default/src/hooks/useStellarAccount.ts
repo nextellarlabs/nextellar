@@ -32,6 +32,7 @@ export interface StellarAccount {
   thresholds: StellarAccountThresholds;
   flags: StellarAccountFlags;
   signers: StellarAccountSigner[];
+  /** Empty when the account has no home domain (Horizon omits the field). */
   home_domain: string;
   num_sponsoring?: number;
   num_sponsored?: number;
@@ -80,7 +81,7 @@ function parseAccount(value: unknown): StellarAccount {
     (flags.auth_clawback_enabled !== undefined &&
       typeof flags.auth_clawback_enabled !== 'boolean') ||
     !Array.isArray(value.signers) ||
-    typeof value.home_domain !== 'string'
+    (value.home_domain !== undefined && typeof value.home_domain !== 'string')
   ) {
     throw new Error('Invalid account structure received from Horizon');
   }
@@ -117,7 +118,7 @@ function parseAccount(value: unknown): StellarAccount {
         : { auth_clawback_enabled: flags.auth_clawback_enabled }),
     },
     signers,
-    home_domain: value.home_domain,
+    home_domain: value.home_domain ?? '',
     ...(isNumber(value.num_sponsoring) ? { num_sponsoring: value.num_sponsoring } : {}),
     ...(isNumber(value.num_sponsored) ? { num_sponsored: value.num_sponsored } : {}),
     ...(typeof value.sponsor === 'string' ? { sponsor: value.sponsor } : {}),
