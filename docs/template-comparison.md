@@ -17,6 +17,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | Component | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `AccountSwitcher` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
+| `AssetPicker` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `BalanceDisplay` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `ContractCallForm` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `ContractCallPreview` |  | yes |  |  | yes |  | yes |  | yes |  |  |
