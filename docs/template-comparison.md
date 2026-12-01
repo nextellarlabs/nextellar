@@ -51,6 +51,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useContractDeploy` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useContractEventHistory` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useContractUpgrade` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useCreateClaimableBalance` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useFederationLookup` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useHorizonStreaming` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useMultisigTransaction` |  | yes |  |  | yes |  | yes |  | yes |  |  |
