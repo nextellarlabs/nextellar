@@ -434,7 +434,9 @@ program
           );
         }
         if (action !== "list" && !key) {
-          throw new Error(`A key is required: nextellar config ${action} <key>`);
+          throw new Error(
+            `A key is required: nextellar config ${action} <key>`,
+          );
         }
         await runConfig({
           cwd: process.cwd(),
@@ -490,6 +492,16 @@ program
   .option(
     "-c, --with-contracts",
     "scaffold Soroban smart contracts alongside the frontend",
+    false,
+  )
+  .option(
+    "--with-devcontainer",
+    "add a Dev Container setup with a local Stellar network",
+    false,
+  )
+  .option(
+    "--with-pwa",
+    "add a PWA manifest, icons, offline shell and service worker",
     false,
   )
   .option("--force", "overwrite existing directory", false)
@@ -580,7 +592,10 @@ program.action(async (projectName, options) => {
     );
     console.log(`  ${pc.magenta("◆")} Template: ${pc.cyan(template)}`);
     console.log(
-      `  ${pc.magenta("◆")} Contracts: ${pc.cyan(withContracts ? "Yes" : "No")}\n`,
+      `  ${pc.magenta("◆")} Contracts: ${pc.cyan(withContracts ? "Yes" : "No")}`,
+    );
+    console.log(
+      `  ${pc.magenta("◆")} PWA:       ${pc.cyan(options.withPwa ? "Yes" : "No")}\n`,
     );
   }
 
@@ -674,6 +689,9 @@ program.action(async (projectName, options) => {
     console.log(`  Template:        ${pc.cyan(template)}`);
     console.log(`  Contracts:       ${pc.cyan(withContracts ? "Yes" : "No")}`);
     console.log(
+      `  PWA:             ${pc.cyan(options.withPwa ? "Yes" : "No")}`,
+    );
+    console.log(
       `  Wallets:         ${pc.cyan(finalWallets.length > 0 ? finalWallets.join(", ") : "none")}`,
     );
     if (finalHorizonUrl) {
@@ -720,6 +738,8 @@ program.action(async (projectName, options) => {
       useTs,
       template,
       withContracts,
+      withDevcontainer: options.withDevcontainer,
+      withPwa: options.withPwa,
       horizonUrl: finalHorizonUrl,
       sorobanUrl: finalSorobanUrl,
       wallets: finalWallets,
