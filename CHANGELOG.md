@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `useStellarAccount` hook (signers, thresholds, flags, sponsorship) and the `account-details` add feature. (#1445)
 - `useAssetIssuerTools` hook (authorization flags, clawback, trustline flags) in the default template. (#1447)
 - `useSep12Kyc` hook (SEP-12 customer status and field/file submission) in the default template. (#1449)
 - `useBumpSequence` hook in the default template, with a wallet-signing flow. (#1443)
