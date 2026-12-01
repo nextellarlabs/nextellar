@@ -218,7 +218,11 @@ export function useAccountEffects(
   const serverRef = useRef<Horizon.Server | null>(null);
   const lastHorizonUrlRef = useRef<string>('');
   const nextCursorRef = useRef<string | null>(null);
-  const isRequestInFlightRef = useRef(false);
+  // Key of the account being fetched, and the account currently selected, so a
+  // slow response for a previous account can be ignored.
+  const inFlightKeyRef = useRef<string | null>(null);
+  const latestKeyRef = useRef(publicKey);
+  latestKeyRef.current = publicKey;
   const currentPublicKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -334,7 +338,7 @@ export function useAccountEffects(
       return;
     }
 
-    if (isRequestInFlightRef.current) {
+    if (inFlightKeyRef.current === publicKey) {
       return;
     }
 
@@ -346,23 +350,28 @@ export function useAccountEffects(
 
     setLoading(true);
     setError(null);
-    isRequestInFlightRef.current = true;
+    inFlightKeyRef.current = publicKey;
 
     try {
       const result = await fetchAccountEffects(publicKey, null);
+      if (latestKeyRef.current !== publicKey) return;
       setEffects(result.records);
       nextCursorRef.current = result.next;
       setHasMore(result.records.length === pageSize && !!result.next);
       setError(null);
       currentPublicKeyRef.current = publicKey;
     } catch (err) {
+      if (latestKeyRef.current !== publicKey) return;
       const nextError =
         err instanceof Error ? err : new Error('Failed to fetch account effects');
       setError(nextError);
       console.error('Error fetching account effects:', nextError);
     } finally {
-      setLoading(false);
-      isRequestInFlightRef.current = false;
+      // A newer account's request owns the loading state.
+      if (inFlightKeyRef.current === publicKey) {
+        inFlightKeyRef.current = null;
+        setLoading(false);
+      }
     }
   }, [publicKey, fetchAccountEffects, pageSize]);
 
@@ -382,7 +391,7 @@ export function useAccountEffects(
       return;
     }
 
-    if (isRequestInFlightRef.current) {
+    if (inFlightKeyRef.current === publicKey) {
       return;
     }
 
@@ -393,10 +402,11 @@ export function useAccountEffects(
 
     setLoading(true);
     setError(null);
-    isRequestInFlightRef.current = true;
+    inFlightKeyRef.current = publicKey;
 
     try {
       const result = await fetchAccountEffects(publicKey, nextCursorRef.current);
+      if (latestKeyRef.current !== publicKey) return;
 
       setEffects((prevEffects) => {
         const seenTokens = new Set(
@@ -421,13 +431,17 @@ export function useAccountEffects(
       setHasMore(result.records.length === pageSize && !!result.next);
       setError(null);
     } catch (err) {
+      if (latestKeyRef.current !== publicKey) return;
       const nextError =
         err instanceof Error ? err : new Error('Failed to fetch next page');
       setError(nextError);
       console.error('Error fetching next page of account effects:', nextError);
     } finally {
-      setLoading(false);
-      isRequestInFlightRef.current = false;
+      // A newer account's request owns the loading state.
+      if (inFlightKeyRef.current === publicKey) {
+        inFlightKeyRef.current = null;
+        setLoading(false);
+      }
     }
   }, [publicKey, hasMore, fetchAccountEffects, pageSize]);
 

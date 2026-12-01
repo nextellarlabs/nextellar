@@ -315,3 +315,29 @@ describe("useAccountEffects (Template Hook)", () => {
     expect(result.current.error?.message).toContain("Client error");
   });
 });
+
+describe("useAccountEffects account switching", () => {
+  it("ignores a slow response for the previously selected account", async () => {
+    let resolveFirst: (value: { records: unknown[] }) => void = () => {};
+    mockEffectsCall.mockReset();
+    mockEffectsCall
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (resolveFirst = resolve)),
+      )
+      .mockResolvedValue({ records: [makeEffect(2)] });
+
+    const { result, rerender } = renderHook(
+      ({ key }) => useAccountEffects(key),
+      { initialProps: { key: VALID_PUBLIC_KEY } },
+    );
+    await flush();
+    rerender({ key: VALID_PUBLIC_KEY_2 });
+    await flush();
+    await act(async () => {
+      resolveFirst({ records: [makeEffect(1)] });
+    });
+
+    expect(result.current.effects.map((e) => e.id)).toEqual(["eff-2"]);
+    expect(result.current.loading).toBe(false);
+  });
+});
