@@ -62,8 +62,8 @@ interface I18nProviderProps {
 }
 
 /**
- * Optional i18n wiring — not enabled by default. To opt in, wrap your app
- * layout:
+ * Provides translations and remembers the selected locale. The default
+ * template wraps its app layout with this provider:
  *
  * @example
  * ```tsx
