@@ -40,6 +40,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `ToastProvider` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `TransactionList` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `TransactionStatusBadge` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `TrustlineManager` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `WalletConnectButton` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `WalletSelectModal` |  | yes |  |  | yes |  |  |  |  |  |  |
 
