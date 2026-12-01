@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- Localized transaction toasts (`ToastProvider`, `useToast`) in the default template. (#1475)
 - `lib/horizon-errors.ts` in the default template classifies Horizon failures
   into a typed `HorizonError`, used by the Horizon hooks and copied by
   `nextellar add`. Rate limits now report their own message. (#1501)

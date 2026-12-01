@@ -35,6 +35,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `SkeletonList` |  |  |  |  |  |  | yes |  | yes |  |  |
 | `SwapForm` |  |  | yes |  |  |  |  |  |  |  |  |
 | `ThemeToggle` |  | yes | yes |  | yes |  | yes |  | yes | yes |  |
+| `ToastProvider` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `TransactionList` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `TransactionStatusBadge` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `WalletConnectButton` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
