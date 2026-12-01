@@ -434,7 +434,9 @@ program
           );
         }
         if (action !== "list" && !key) {
-          throw new Error(`A key is required: nextellar config ${action} <key>`);
+          throw new Error(
+            `A key is required: nextellar config ${action} <key>`,
+          );
         }
         await runConfig({
           cwd: process.cwd(),
@@ -490,6 +492,11 @@ program
   .option(
     "-c, --with-contracts",
     "scaffold Soroban smart contracts alongside the frontend",
+    false,
+  )
+  .option(
+    "--with-devcontainer",
+    "add a Dev Container setup with a local Stellar network",
     false,
   )
   .option(
@@ -731,6 +738,7 @@ program.action(async (projectName, options) => {
       useTs,
       template,
       withContracts,
+      withDevcontainer: options.withDevcontainer,
       withPwa: options.withPwa,
       horizonUrl: finalHorizonUrl,
       sorobanUrl: finalSorobanUrl,

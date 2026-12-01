@@ -11,6 +11,10 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `--with-devcontainer` adds a Dev Container (Node, Rust, Stellar CLI) with a
+  local Stellar network via Docker Compose. The Dev Container and
+  `docker-compose.local-stellar.yml` files that the default and minimal templates
+  previously always shipped are now only added with this flag. (#1495)
 - `--with-pwa` scaffolds an installable PWA on top of any starter: a web app
   manifest with 192/512/maskable PNG icons, an offline shell, and a service
   worker whose caching gate never stores signed transactions, authorized or
