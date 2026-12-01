@@ -10,6 +10,7 @@ import { scaffold } from "../src/lib/scaffold.js";
 import { upgrade } from "../src/lib/upgrade.js";
 import { runDeploy, type BundleProgress } from "../src/lib/deploy.js";
 import { runClean } from "../src/lib/clean.js";
+import { runConfig, type ConfigAction } from "../src/lib/config-cmd.js";
 import {
   displaySuccess,
   NEXTELLAR_LOGO,
@@ -414,6 +415,51 @@ program
   });
 
 program
+  .command("config <action> [key] [value]")
+  .description(
+    "Read or edit .nextellar/config.json (get <key>, set <key> <value>, list)",
+  )
+  .option("--json", "print machine-readable JSON", false)
+  .action(
+    async (
+      action: string,
+      key: string | undefined,
+      value: string | undefined,
+      opts: { json?: boolean },
+    ) => {
+      try {
+        if (!["get", "set", "list"].includes(action)) {
+          throw new Error(
+            `Unknown config action "${action}". Use get, set or list.`,
+          );
+        }
+        if (action !== "list" && !key) {
+          throw new Error(
+            `A key is required: nextellar config ${action} <key>`,
+          );
+        }
+        await runConfig({
+          cwd: process.cwd(),
+          action: action as ConfigAction,
+          key,
+          value,
+          json: opts.json,
+        });
+      } catch (err: any) {
+        if (opts.json) {
+          console.log(JSON.stringify({ error: err?.message || String(err) }));
+        } else {
+          console.error(`\n❌ Error: ${err?.message || err}`);
+        }
+        logVerboseError(err);
+        await exitWithTelemetry(1);
+      } finally {
+        await flushTelemetry();
+      }
+    },
+  );
+
+program
   .name("nextellar")
   .description("CLI to scaffold a Next.js + Stellar starter")
   .version(pkg.version, "-v, --version", "output the current version")
@@ -451,6 +497,11 @@ program
   .option(
     "--with-devcontainer",
     "add a Dev Container setup with a local Stellar network",
+    false,
+  )
+  .option(
+    "--with-pwa",
+    "add a PWA manifest, icons, offline shell and service worker",
     false,
   )
   .option("--force", "overwrite existing directory", false)
@@ -541,7 +592,10 @@ program.action(async (projectName, options) => {
     );
     console.log(`  ${pc.magenta("◆")} Template: ${pc.cyan(template)}`);
     console.log(
-      `  ${pc.magenta("◆")} Contracts: ${pc.cyan(withContracts ? "Yes" : "No")}\n`,
+      `  ${pc.magenta("◆")} Contracts: ${pc.cyan(withContracts ? "Yes" : "No")}`,
+    );
+    console.log(
+      `  ${pc.magenta("◆")} PWA:       ${pc.cyan(options.withPwa ? "Yes" : "No")}\n`,
     );
   }
 
@@ -635,6 +689,9 @@ program.action(async (projectName, options) => {
     console.log(`  Template:        ${pc.cyan(template)}`);
     console.log(`  Contracts:       ${pc.cyan(withContracts ? "Yes" : "No")}`);
     console.log(
+      `  PWA:             ${pc.cyan(options.withPwa ? "Yes" : "No")}`,
+    );
+    console.log(
       `  Wallets:         ${pc.cyan(finalWallets.length > 0 ? finalWallets.join(", ") : "none")}`,
     );
     if (finalHorizonUrl) {
@@ -682,6 +739,7 @@ program.action(async (projectName, options) => {
       template,
       withContracts,
       withDevcontainer: options.withDevcontainer,
+      withPwa: options.withPwa,
       horizonUrl: finalHorizonUrl,
       sorobanUrl: finalSorobanUrl,
       wallets: finalWallets,

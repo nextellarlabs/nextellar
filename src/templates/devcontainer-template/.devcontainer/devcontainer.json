@@ -2,7 +2,7 @@
   "name": "Nextellar App Dev Container",
   "dockerComposeFile": "../docker-compose.local-stellar.yml",
   "service": "app",
-  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "workspaceFolder": "/workspaces/app",
   "features": {
     "ghcr.io/devcontainers/features/rust:1": {
       "version": "stable"

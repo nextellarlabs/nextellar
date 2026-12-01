@@ -5,7 +5,7 @@ services:
       dockerfile: .devcontainer/Dockerfile
     command: sleep infinity
     volumes:
-      - .:/workspaces/${localWorkspaceFolderBasename}:cached
+      - .:/workspaces/app:cached
     depends_on:
       - stellar-local
 
