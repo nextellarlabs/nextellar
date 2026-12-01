@@ -445,12 +445,12 @@ function generateHookTs(name: string, pascalName: string): string {
   return `import { useMemo } from 'react';
 import {
   useSorobanContract,
-  type SorobanContractConfig,
+  type SorobanContractOptions,
 } from '@/hooks/useSorobanContract';
 import { ${pascalName}Client } from '@/lib/bindings/${pascalName}';
 
 export interface Use${pascalName}ContractOptions
-  extends Omit<SorobanContractConfig, 'contractId'> {
+  extends Omit<SorobanContractOptions, 'contractId'> {
   /** Override contract ID (defaults to ${envVar}) */
   contractId?: string;
 }
@@ -604,6 +604,18 @@ export async function runAddContract(
       success: false,
       message:
         "No package.json found in the current directory. Run this from your Nextellar project root.",
+    };
+  }
+
+  // The bindings and hook are TypeScript, which a JavaScript project can't use.
+  if (
+    (await fs.pathExists(path.join(cwd, "jsconfig.json"))) &&
+    !(await fs.pathExists(path.join(cwd, "tsconfig.json")))
+  ) {
+    return {
+      success: false,
+      message:
+        "add-contract currently supports TypeScript projects only; this looks like a JavaScript project.",
     };
   }
 
@@ -804,6 +816,18 @@ export async function runAddContract(
     lines.push("");
     lines.push(pc.dim(dryRun ? "Files that would be updated:" : "Updated:"));
     filesUpdated.forEach((f) => lines.push(`  ${f}`));
+  }
+  if (
+    !(await fs.pathExists(
+      path.join(cwd, "src", "hooks", "useSorobanContract.ts"),
+    ))
+  ) {
+    lines.push("");
+    lines.push(
+      pc.yellow(
+        "The generated hook needs useSorobanContract. Run: nextellar add contracts",
+      ),
+    );
   }
   console.log(lines.join("\n"));
 

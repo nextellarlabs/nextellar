@@ -327,3 +327,17 @@ describe("add-contract", () => {
     });
   });
 });
+
+describe("add-contract on a JavaScript project", () => {
+  it("refuses without writing TypeScript files", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "add-contract-js-"));
+    await fs.writeJson(path.join(dir, "package.json"), { name: "js-app" });
+    await fs.writeJson(path.join(dir, "jsconfig.json"), {});
+
+    const result = await runAddContract("my_token", { cwd: dir });
+
+    expect(result.success).toBe(false);
+    expect(await fs.pathExists(path.join(dir, "contracts"))).toBe(false);
+    await fs.remove(dir);
+  });
+});
