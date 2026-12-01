@@ -10,6 +10,7 @@ const mockLoadAccount = jest.fn();
 const mockSubmitTransaction = jest.fn();
 const mockFromSecret = jest.fn();
 const mockBumpSequence = jest.fn();
+const MockTransaction = jest.fn();
 const TESTNET = "Test SDF Network ; September 2015";
 const PUBLIC = "Public Global Stellar Network ; September 2015";
 
@@ -17,6 +18,7 @@ await jest.unstable_mockModule("@stellar/stellar-sdk", () => ({
   Horizon: { Server: MockServer },
   Keypair: { fromSecret: mockFromSecret },
   TransactionBuilder: MockTransactionBuilder,
+  Transaction: MockTransaction,
   Operation: { bumpSequence: mockBumpSequence },
   Networks: { TESTNET, PUBLIC },
   BASE_FEE: "100",
@@ -108,7 +110,9 @@ describe("useBumpSequence", () => {
     });
 
     expect(mockSubmitTransaction).not.toHaveBeenCalled();
-    expect(result.current.error?.message).toMatch(/greater than current sequence/);
+    expect(result.current.error?.message).toMatch(
+      /greater than current sequence/,
+    );
   });
 
   it("surfaces Horizon result codes from a failed submission", async () => {
@@ -131,7 +135,63 @@ describe("useBumpSequence", () => {
       expect(response.error).toBe("Transaction failed - tx_bad_seq");
     });
 
-    expect(result.current.error?.message).toBe("Transaction failed - tx_bad_seq");
+    expect(result.current.error?.message).toBe(
+      "Transaction failed - tx_bad_seq",
+    );
     expect(result.current.loading).toBe(false);
+  });
+});
+
+describe("useBumpSequence wallet flow", () => {
+  it("builds an unsigned XDR without a secret key and submits the wallet-signed one", async () => {
+    jest.clearAllMocks();
+    mockLoadAccount.mockResolvedValue(ACCOUNT);
+    mockSubmitTransaction.mockResolvedValue({ hash: "hash_456" });
+    MockServer.mockImplementation(() => ({
+      loadAccount: mockLoadAccount,
+      submitTransaction: mockSubmitTransaction,
+    }));
+    MockTransactionBuilder.mockImplementation(() => ({
+      addOperation: jest.fn().mockReturnThis(),
+      setTimeout: jest.fn().mockReturnThis(),
+      build: jest.fn(() => ({ toXDR: () => "UNSIGNED_XDR" })),
+    }));
+    mockBumpSequence.mockImplementation((opts: unknown) => ({ opts }));
+    MockTransaction.mockImplementation((xdr: string) => ({ xdr }));
+
+    const { result } = renderHook(() => useBumpSequence());
+    let xdr = "";
+    let submitted!: Awaited<
+      ReturnType<ReturnType<typeof useBumpSequence>["submitSignedXDR"]>
+    >;
+    await act(async () => {
+      xdr = await result.current.buildBumpSequenceXDR({
+        publicKey: PUBLIC_KEY,
+        targetSequence: TARGET,
+      });
+    });
+    await act(async () => {
+      submitted = await result.current.submitSignedXDR("SIGNED_XDR");
+    });
+
+    expect(xdr).toBe("UNSIGNED_XDR");
+    expect(mockFromSecret).not.toHaveBeenCalled();
+    expect(MockTransaction).toHaveBeenCalledWith("SIGNED_XDR", TESTNET);
+    expect(submitted).toMatchObject({ success: true, hash: "hash_456" });
+  });
+
+  it("refuses to build a bump that is not greater than the current sequence", async () => {
+    jest.clearAllMocks();
+    mockLoadAccount.mockResolvedValue(ACCOUNT);
+    MockServer.mockImplementation(() => ({ loadAccount: mockLoadAccount }));
+    const { result } = renderHook(() => useBumpSequence());
+    await act(async () => {
+      await expect(
+        result.current.buildBumpSequenceXDR({
+          publicKey: PUBLIC_KEY,
+          targetSequence: "100",
+        }),
+      ).rejects.toThrow(/greater than current/);
+    });
   });
 });

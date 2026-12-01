@@ -11,6 +11,35 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `useBumpSequence` hook in the default template, with a wallet-signing flow. (#1443)
+- Repaired `ReceiveForm` and `SendForm` in the default template, which contained unresolved merge splices and did not compile.
+- `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
+- `nextellar add-contract <name>` scaffolds a Soroban contract with bindings and a hook (TypeScript projects). (#1482)
+- `TrustlineManager` component in the default template. (#1464)
+- `useAccountEffects` hook in the default template, with effects streaming. (#1456)
+- `useCreateClaimableBalance` hook in the default template. (#1438)
+- Network status indicator for Horizon/Soroban RPC that pauses polling hooks while a backend is down. (#1502)
+- Localized `AssetPicker` component in the default template. (#1463)
+- Localized transaction toasts (`ToastProvider`, `useToast`) in the default template. (#1475)
+- `lib/horizon-errors.ts` in the default template classifies Horizon failures
+  into a typed `HorizonError`, used by the Horizon hooks and copied by
+  `nextellar add`. Rate limits now report their own message. (#1501)
+- `--with-devcontainer` adds a Dev Container (Node, Rust, Stellar CLI) with a
+  local Stellar network via Docker Compose. The Dev Container and
+  `docker-compose.local-stellar.yml` files that the default and minimal templates
+  previously always shipped are now only added with this flag. (#1495)
+- `--with-pwa` scaffolds an installable PWA on top of any starter: a web app
+  manifest with 192/512/maskable PNG icons, an offline shell, and a service
+  worker whose caching gate never stores signed transactions, authorized or
+  API responses, cross-origin Horizon/Soroban traffic, or `private`/`no-store`
+  responses. CI builds the option and runs Lighthouse plus the PWA
+  installability checks. (#1496)
+- `contracts/token` in the contracts template: a SEP-41 fungible token with
+  admin-only `mint`, expiring allowances, and `burn`/`burn_from`, plus Rust
+  unit tests covering transfer, approve, burn and auth failures. The generated
+  `TokenClient` bindings are wired into `CONTRACTS.TOKEN`, and the bindings
+  generator no longer emits invalid argument interfaces for zero-argument
+  functions. (#1498)
 - SEP-7 helpers in the default template now throw a typed `Sep7Error` with a
   stable `code` (`INVALID_INPUT`, `INVALID_URI`, `UNSUPPORTED_OPERATION`,
   `MISSING_DESTINATION`, `INVALID_ASSET`, `INVALID_MEMO_TYPE`, `MSG_TOO_LONG`)
