@@ -222,7 +222,7 @@ async function checkRustc(): Promise<CheckResult> {
   };
 }
 
-async function checkStellarCli(): Promise<CheckResult> {
+export async function checkStellarCli(): Promise<CheckResult> {
   const res = await runCommand("stellar --version", 3000);
   const ok = res.ok && res.out.length > 0;
   return {
@@ -372,6 +372,136 @@ async function checkWalletAdapterSdks(): Promise<CheckResult> {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Soroban CLI / SDK compatibility (#1504)
+// ---------------------------------------------------------------------------
+
+/**
+ * Compatibility rule: the `stellar` CLI and the `soroban-sdk` crate must share
+ * a major version (e.g. CLI 22.x with soroban-sdk 22.x). Kept as one small
+ * function so the rule is easy to update if Stellar's policy changes.
+ */
+export function areSorobanVersionsCompatible(
+  cliVersion: string,
+  sdkVersion: string,
+): boolean {
+  return majorOf(cliVersion) === majorOf(sdkVersion);
+}
+
+function majorOf(v: string): number {
+  return parseInt(v.split(".")[0], 10);
+}
+
+function extractSemver(raw: string): string | undefined {
+  return raw.match(/(\d+\.\d+\.\d+)/)?.[1];
+}
+
+// Resolved version from Cargo.lock (preferred), e.g.
+//   [[package]]
+//   name = "soroban-sdk"
+//   version = "22.0.8"
+function sdkVersionFromLock(lock: string): string | undefined {
+  const m = lock.match(
+    /name\s*=\s*"soroban-sdk"\s*\r?\n\s*version\s*=\s*"(\d+\.\d+\.\d+)[^"]*"/,
+  );
+  return m?.[1];
+}
+
+// Declared requirement from a Cargo.toml: `"22.0.0"`, `"=22.0.0"` or
+// `{ version = "22.0.0", ... }`. Missing minor/patch are padded ("22" -> 22.0.0).
+function sdkVersionFromManifest(toml: string): string | undefined {
+  const line = toml.match(/^\s*soroban-sdk\s*=\s*(.+)$/m)?.[1];
+  if (!line) return undefined;
+  const m =
+    line.match(/version\s*=\s*"[^\d"]*(\d+(?:\.\d+){0,2})/) ??
+    line.match(/^"[^\d"]*(\d+(?:\.\d+){0,2})/);
+  if (!m) return undefined;
+  const parts = m[1].split(".");
+  while (parts.length < 3) parts.push("0");
+  return parts.join(".");
+}
+
+function readSdkVersion(contractsDir: string): string | undefined {
+  const read = (p: string) => {
+    try {
+      return fs.existsSync(p) ? fs.readFileSync(p, "utf8") : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const lock = read(path.join(contractsDir, "Cargo.lock"));
+  const fromLock = lock ? sdkVersionFromLock(lock) : undefined;
+  if (fromLock) return fromLock;
+
+  let members: string[] = [];
+  try {
+    members = fs
+      .readdirSync(contractsDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => path.join(contractsDir, d.name, "Cargo.toml"));
+  } catch {
+    // unreadable directory -> treated as "no version found"
+  }
+  for (const manifest of [path.join(contractsDir, "Cargo.toml"), ...members]) {
+    const toml = read(manifest);
+    const v = toml ? sdkVersionFromManifest(toml) : undefined;
+    if (v) return v;
+  }
+  return undefined;
+}
+
+/**
+ * Flags a `stellar` CLI / `soroban-sdk` crate pair whose major versions
+ * differ, which otherwise fails at build time with confusing errors.
+ * Skips (ok, with an explanatory detail) when there is nothing to compare:
+ * no `contracts/` directory, no soroban-sdk dependency found, CLI missing
+ * (the Stellar CLI check already reports that), or an unparseable version.
+ */
+async function checkSorobanCompat(): Promise<CheckResult> {
+  const base = {
+    id: "soroban-compat",
+    name: "Soroban SDK/CLI",
+    required: false,
+  };
+  const skip = (detail: string): CheckResult => ({ ...base, ok: true, detail });
+
+  const contractsDir = path.join(process.cwd(), "contracts");
+  if (!fs.existsSync(contractsDir)) {
+    return skip("Not applicable (no contracts/ directory)");
+  }
+
+  const sdk = readSdkVersion(contractsDir);
+  if (!sdk) return skip("Skipped (no soroban-sdk version found in contracts/)");
+
+  const res = await runCommand("stellar --version", 3000);
+  if (!res.ok || !res.out) return skip("Skipped (Stellar CLI not installed)");
+  const cli = extractSemver(res.out);
+  if (!cli) {
+    return skip(`Skipped (could not parse Stellar CLI version: ${res.out})`);
+  }
+
+  if (areSorobanVersionsCompatible(cli, sdk)) {
+    return {
+      ...base,
+      ok: true,
+      detail: `stellar-cli ${cli} / soroban-sdk ${sdk}`,
+    };
+  }
+
+  const sdkMajor = majorOf(sdk);
+  const cliMajor = majorOf(cli);
+  return {
+    ...base,
+    ok: false,
+    detail: `Incompatible: stellar-cli ${cli} / soroban-sdk ${sdk} (major versions must match)`,
+    fix:
+      `Install a matching CLI: cargo install --locked stellar-cli --version '^${sdkMajor}'` +
+      ` — or set soroban-sdk to ${cliMajor}.x in contracts/Cargo.toml`,
+    link: "https://github.com/stellar/rs-soroban-sdk/releases",
+  };
+}
+
 async function checkHorizon(horizonUrl: string): Promise<CheckResult> {
   try {
     const controller = new AbortController();
@@ -470,6 +600,74 @@ async function checkDisk(): Promise<CheckResult> {
   };
 }
 
+/**
+ * Validates the SEP-1 stellar.toml for apps that issue assets (#1462).
+ * Every scaffolded app ships public/.well-known/stellar.toml as a
+ * template with REPLACE_WITH_... placeholders for the issuer to fill in.
+ * A missing file is fine — most apps never issue assets — so the check
+ * passes as not-applicable. A present file with placeholders still in
+ * place is an optional failure (a warning, never a failing exit code):
+ * the issuer needs to fill it in before the asset is discoverable.
+ */
+async function checkStellarToml(): Promise<CheckResult> {
+  const tomlPath = path.join(
+    process.cwd(),
+    "public",
+    ".well-known",
+    "stellar.toml",
+  );
+  if (!fs.existsSync(tomlPath)) {
+    return {
+      id: "stellar-toml",
+      name: "stellar.toml",
+      required: false,
+      ok: true,
+      detail: "Not present (only needed for apps that issue assets)",
+    };
+  }
+
+  let content: string;
+  try {
+    content = await fs.readFile(tomlPath, "utf8");
+  } catch {
+    return {
+      id: "stellar-toml",
+      name: "stellar.toml",
+      required: false,
+      ok: false,
+      detail: "Could not read public/.well-known/stellar.toml",
+      fix: "Check the file exists and is readable",
+    };
+  }
+
+  // Sentinel placeholders in the scaffolded template, e.g.
+  // G_REPLACE_WITH_YOUR_ISSUER_ACCOUNT and REPLACE_WITH_ASSET_CODE.
+  const unresolved = [
+    ...new Set(content.match(/[A-Z_]*REPLACE_WITH[A-Z_]*/g) ?? []),
+  ];
+  if (unresolved.length > 0) {
+    return {
+      id: "stellar-toml",
+      name: "stellar.toml",
+      required: false,
+      ok: false,
+      detail:
+        `Unresolved placeholders in public/.well-known/stellar.toml: ` +
+        unresolved.join(", "),
+      fix: "Fill in the placeholders in public/.well-known/stellar.toml (see docs/stellar-toml.md)",
+      link: "https://github.com/nextellarlabs/nextellar/blob/main/docs/stellar-toml.md",
+    };
+  }
+
+  return {
+    id: "stellar-toml",
+    name: "stellar.toml",
+    required: false,
+    ok: true,
+    detail: "No unresolved placeholders in public/.well-known/stellar.toml",
+  };
+}
+
 // v2 adds the resolved `horizonUrl` and `sorobanUrl` top-level fields (#668).
 export const DOCTOR_JSON_SCHEMA_VERSION = 2;
 
@@ -532,9 +730,11 @@ export async function runDoctor(opts?: DoctorOptions) {
     checkStellarCli(),
     checkWasmTarget(),
     checkWalletAdapterSdks(),
+    checkSorobanCompat(),
     checkHorizon(horizonUrl),
     checkSoroban(sorobanUrl),
     checkDisk(),
+    checkStellarToml(),
   ]);
 
   // If --fix is enabled and not in JSON mode, offer to fix safe failures
@@ -582,9 +782,11 @@ export async function runDoctor(opts?: DoctorOptions) {
             checkStellarCli(),
             checkWasmTarget(),
             checkWalletAdapterSdks(),
+            checkSorobanCompat(),
             checkHorizon(horizonUrl),
             checkSoroban(sorobanUrl),
             checkDisk(),
+            checkStellarToml(),
           ]);
         }
       }
