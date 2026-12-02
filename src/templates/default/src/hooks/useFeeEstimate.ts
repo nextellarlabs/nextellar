@@ -44,6 +44,9 @@ export function stroopsToXlm(stroops: string | number): string {
 
 /**
  * Custom React hook for surge-aware fee estimation using Horizon fee_stats.
+ *
+ * Exposes low, standard, and high fee presets with configurable percentile selection,
+ * automatic interval refreshes, and automatic fallback to BASE_FEE on error.
  */
 export function useFeeEstimate(
   options: UseFeeEstimateOptions = {}
