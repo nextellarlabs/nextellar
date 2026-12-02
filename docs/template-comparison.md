@@ -17,8 +17,10 @@ Story files (`*.stories.*`) are not components and are omitted.
 | Component | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `AccountSwitcher` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
+| `AddressInput` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `AssetPicker` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `BalanceDisplay` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `ClaimableBalanceList` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `ContractCallForm` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `ContractCallPreview` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `ContractEventFeed` |  | yes |  |  | yes |  |  |  |  |  |  |
@@ -36,6 +38,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `ReceiveForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `SendForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `Sep24InteractiveFrame` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
+| `SignerManager` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `Skeleton` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `SkeletonList` |  |  |  |  |  |  | yes |  | yes |  |  |
 | `SwapForm` |  |  | yes |  |  |  |  |  |  |  |  |
@@ -52,11 +55,15 @@ Story files (`*.stories.*`) are not components and are omitted.
 
 | Hook | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `index` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAccountData` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useAccountEffects` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useAccountMerge` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useAccountOperations` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useAssetIssuerTools` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useBumpSequence` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useClaimableBalanceList` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useClaimableBalances` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useClipboard` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `useContractDeploy` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useContractEventHistory` |  | yes |  |  | yes |  | yes |  | yes |  |  |
@@ -72,12 +79,14 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useOfferBook` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `usePathPayment` |  | yes | yes |  | yes |  |  |  |  |  |  |
 | `usePrefersReducedMotion` |  | yes | yes |  | yes |  | yes |  | yes | yes |  |
+| `useSep10Auth` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep12Kyc` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep24Interactive` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useSep30Recovery` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
 | `useSep38Quote` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
 | `useSep41Token` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep6` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useSignerAccount` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSorobanContract` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `useSorobanEvents` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `useSponsoredReserves` |  | yes |  |  | yes |  |  |  |  |  |  |
