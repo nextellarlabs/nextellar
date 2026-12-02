@@ -151,4 +151,13 @@ export const en = {
     custom: 'Custom',
     estimatedCost: 'Estimated cost: {cost} XLM',
   },
+  transactionConfirm: {
+    title: 'Review transaction',
+    description: 'Review the decoded operations and fee before signing.',
+    operations: 'Operations',
+    operationNumber: 'Operation {number}',
+    fee: 'Transaction fee',
+    confirm: 'Confirm and sign',
+    cancel: 'Cancel',
+  },
 } as const;
