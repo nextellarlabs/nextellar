@@ -1,14 +1,14 @@
 'use client';
 
-import { useMessageText } from '../contexts/I18nProvider';
-
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { StrKey } from '@stellar/stellar-sdk';
 import { useWallet, isUnsignedFeeBumpResult } from '../contexts';
 import { useStellarBalances } from '../hooks/useStellarBalances';
 import { useFederationLookup } from '../hooks/useFederationLookup';
 import { MEMO_TYPES, validateMemo, type MemoType, type PaymentMemo } from '../lib/memo';
+import { isValidDestinationAddress, isMuxedAddress, decodeDestinationAddress } from '../lib/muxedAccount';
 import TransactionStatusBadge from './TransactionStatusBadge';
+import MemoInput from './MemoInput';
 
 type FormState = 'idle' | 'submitting' | 'success' | 'error' | 'awaiting_sponsor';
 
@@ -53,7 +53,6 @@ function shortKey(key: string): string {
  * sponsor to sign and submit themselves (e.g. paste into their own wallet).
  */
 export default function SendForm() {
-  const t = useMessageText();
   const { connected, publicKey, sendPayment } = useWallet();
   const { balances } = useStellarBalances(publicKey || undefined);
   const [to, setTo] = useState('');
@@ -68,6 +67,16 @@ export default function SendForm() {
 
   const federation = useFederationLookup(to);
   const isFederation = to.includes('*');
+  const isMuxed = isMuxedAddress(to);
+  const decodedMuxed = useMemo(() => {
+    if (!isMuxed) return null;
+    try {
+      return decodeDestinationAddress(to);
+    } catch {
+      return null;
+    }
+  }, [to, isMuxed]);
+
   const destination = isFederation
     ? federation.status === 'resolved'
       ? federation.record?.accountId ?? null
@@ -78,8 +87,8 @@ export default function SendForm() {
     ? federation.status === 'error'
       ? federation.error
       : null
-    : to.length > 0 && !StrKey.isValidEd25519PublicKey(to)
-      ? 'Enter a valid Stellar public key (starts with G) or a federation address (name*domain.com).'
+    : to.length > 0 && !isValidDestinationAddress(to)
+      ? 'Enter a valid Stellar public key (starts with G), muxed account (starts with M), or federation address (name*domain.com).'
       : null;
 
   // A memo required by the federation server overrides (and locks) the field.
@@ -150,10 +159,6 @@ export default function SendForm() {
         amount,
         asset: assetParam,
         memo: memoParam,
-        to,
-        amount,
-        asset: assetParam,
-        memo: memo || undefined,
         sponsor: sponsor || undefined,
       });
 
@@ -212,7 +217,7 @@ export default function SendForm() {
           type="text"
           value={to}
           onChange={(e) => setTo(e.target.value)}
-          placeholder={t('send.destinationPlaceholder')}
+          placeholder="GABC...1234 or name*domain.com"
           disabled={!connected || state === 'submitting'}
           aria-invalid={!!addressError}
           aria-describedby="send-form-to-error send-form-to-federation"
@@ -227,7 +232,16 @@ export default function SendForm() {
           {isFederation && federation.status === 'resolving' ? 'Resolving federation address…' : ''}
           {isFederation && federation.status === 'resolved' && federation.record ? (
             <span title={federation.record.accountId} className="font-mono">
-              {t('send.resolvesTo', { address: shortKey(federation.record.accountId) })}
+              Resolves to {shortKey(federation.record.accountId)}
+            </span>
+          ) : null}
+          {isMuxed && decodedMuxed ? (
+            <span
+              title={`Base: ${decodedMuxed.baseAddress}, ID: ${decodedMuxed.muxedId}`}
+              data-testid="send-form-muxed-decoded"
+              className="font-mono text-xs text-blue-600 dark:text-blue-400"
+            >
+              Muxed: Base {shortKey(decodedMuxed.baseAddress)} • ID {decodedMuxed.muxedId}
             </span>
           ) : null}
         </p>
@@ -291,52 +305,21 @@ export default function SendForm() {
         </p>
       </div>
 
-      <div>
-        <label htmlFor="send-form-memo-type" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">
-          {t('send.memoType')}
-        </label>
-        <select
-          id="send-form-memo-type"
-          value={effectiveMemoType}
-          onChange={(e) => setMemoType(e.target.value as MemoType)}
-          disabled={!connected || state === 'submitting' || !!lockedMemo}
-          className="mb-2 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
-        >
-          {MEMO_TYPES.map((type) => (
-            <option key={type} value={type}>
-              {MEMO_TYPE_LABELS[type]}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="send-form-memo" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">
-          Memo (optional)
-        </label>
-        <input
-          id="send-form-memo"
-          type="text"
-          value={effectiveMemo}
-          onChange={(e) => setMemo(e.target.value)}
-          placeholder={MEMO_PLACEHOLDERS[effectiveMemoType]}
-          readOnly={!!lockedMemo}
-          disabled={!connected || state === 'submitting' || effectiveMemoType === 'none'}
-          aria-invalid={!!memoError}
-          aria-describedby="send-form-memo-error send-form-memo-locked"
-          className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 read-only:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:read-only:bg-gray-700"
-        />
-        <p id="send-form-memo-locked" className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          {lockedMemo && federation.record
+      <MemoInput
+        id="send-form"
+        memoType={effectiveMemoType}
+        memoValue={effectiveMemo}
+        onMemoTypeChange={(type) => setMemoType(type)}
+        onMemoValueChange={(val) => setMemo(val)}
+        disabled={!connected || state === 'submitting'}
+        readOnly={!!lockedMemo}
+        lockedReason={
+          lockedMemo && federation.record
             ? `Memo required by ${federation.record.stellarAddress} (locked).`
-            : ''}
-        </p>
-        <p
-          id="send-form-memo-error"
-          aria-live="assertive"
-          aria-atomic="true"
-          className="mt-1 min-h-[1rem] text-xs text-red-600 dark:text-red-400"
-        >
-          {memoError ?? ''}
-        </p>
-      </div>
+            : undefined
+        }
+        error={memoError}
+      />
 
       <div>
         <label htmlFor="send-form-sponsor" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">

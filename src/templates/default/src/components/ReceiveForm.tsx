@@ -1,7 +1,5 @@
 'use client';
 
-import { useMessageText } from '../contexts/I18nProvider';
-
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useWallet } from '../contexts';
 import { buildSep7PayUri } from '../lib/sep7';
@@ -34,14 +32,6 @@ const DownloadIcon = () => (
       d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
   </svg>
 );
-
-/**
- * QR image alt text (#1145). Deliberately omits the address: it is rendered as
- * text right below the QR, so including it here would double-announce it.
- */
-const QR_ALT_ADDRESS = 'Scannable QR code of the Stellar address shown below';
-const QR_ALT_PAYMENT_REQUEST =
-  'Scannable QR code of this payment request, for the Stellar address shown below';
 
 export interface ReceiveFormProps {
   /** Override the public key shown (e.g. to display a specific account). Defaults to the connected wallet. */
@@ -95,7 +85,6 @@ export default function ReceiveForm({
   memo,
   message,
 }: ReceiveFormProps) {
-  const t = useMessageText();
   const { connected, publicKey } = useWallet();
 
   // Resolve the address to display: prop takes precedence, then connected wallet
@@ -195,7 +184,11 @@ export default function ReceiveForm({
         {qr.path ? (
           <svg
             role="img"
-            aria-label={sep7Uri ? 'SEP-7 payment request QR code' : 'Stellar address QR code'}
+            aria-label={
+              sep7Uri
+                ? `QR code for a SEP-7 payment request to ${address}`
+                : `QR code for Stellar address ${address}`
+            }
             width={qrSize}
             height={qrSize}
             viewBox={`0 0 ${qr.dim} ${qr.dim}`}
@@ -205,8 +198,16 @@ export default function ReceiveForm({
             <rect width="100%" height="100%" fill="#ffffff" />
             <path d={qr.path} fill="#000000" />
           </svg>
-        ) : (
+        ) : qr.error ? (
           <p className="text-xs text-red-500 text-center">{qr.error}</p>
+        ) : (
+          /* Skeleton placeholder while generating */
+          <div
+            className="animate-pulse rounded bg-gray-200 dark:bg-gray-700"
+            style={{ width: qrSize, height: qrSize }}
+            role="status"
+            aria-label="Loading QR code"
+          />
         )}
       </div>
 
@@ -214,7 +215,7 @@ export default function ReceiveForm({
         <button
           type="button"
           onClick={handleDownload}
-          aria-label={t('receive.downloadQr')}
+          aria-label="Download QR code as SVG"
           className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-100 transition-colors"
           data-testid="receive-form-download"
         >

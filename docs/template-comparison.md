@@ -14,55 +14,86 @@ Story files (`*.stories.*`) are not components and are omitted.
 
 ## Components
 
-| Component | contracts-template | default | defi | full | js-defi | js-full | js-minimal | js-template | minimal |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `AccountSwitcher` |  | yes |  | yes |  | yes |  | yes | yes |
-| `BalanceDisplay` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `ContractCallForm` |  | yes |  | yes |  | yes |  | yes |  |
-| `ContractCallPreview` |  | yes |  | yes |  | yes |  | yes |  |
-| `CopyButton` |  | yes | yes | yes | yes | yes | yes | yes | yes |
-| `CounterDemo` |  |  | yes | yes | yes | yes |  |  |  |
-| `DisconnectConfirmDialog` |  | yes |  | yes |  |  |  |  |  |
-| `EmptyState` |  | yes | yes | yes | yes | yes | yes | yes | yes |
-| `ErrorBoundary` |  | yes | yes | yes | yes | yes | yes | yes | yes |
-| `LoadingBoundary` |  | yes |  | yes |  | yes |  | yes | yes |
-| `NetworkMismatchBanner` |  | yes |  | yes |  | yes |  | yes | yes |
-| `NetworkSwitcher` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `OrderBookTable` |  | yes |  | yes |  |  |  |  |  |
-| `ReceiveForm` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `SendForm` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `Sep24InteractiveFrame` |  | yes | yes | yes |  | yes |  | yes |  |
-| `Skeleton` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `SkeletonList` |  |  |  |  |  | yes |  | yes |  |
-| `SwapForm` |  |  | yes |  |  |  |  |  |  |
-| `ThemeToggle` |  | yes | yes | yes |  | yes |  | yes | yes |
-| `TransactionList` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `TransactionStatusBadge` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `WalletConnectButton` |  | yes | yes | yes | yes | yes | yes | yes | yes |
-| `WalletSelectModal` |  | yes |  | yes |  |  |  |  |  |
+| Component | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `AccountSwitcher` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
+| `AddressInput` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `AssetPicker` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `BalanceDisplay` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `ClaimableBalanceList` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `ContractCallForm` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `ContractCallPreview` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `ContractEventFeed` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `CopyButton` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
+| `CounterDemo` |  |  | yes |  | yes | yes | yes |  |  |  |  |
+| `DisconnectConfirmDialog` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `EmptyState` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
+| `ErrorBoundary` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
+| `FeeSelector` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `LoadingBoundary` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
+| `MemoInput` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `NetworkMismatchBanner` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
+| `NetworkStatusIndicator` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `NetworkSwitcher` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `OrderBookTable` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `ReceiveForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `SendForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `Sep24InteractiveFrame` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
+| `SignerManager` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `Skeleton` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `SkeletonList` |  |  |  |  |  |  | yes |  | yes |  |  |
+| `SwapForm` |  |  | yes |  |  |  |  |  |  |  |  |
+| `ThemeToggle` |  | yes | yes |  | yes |  | yes |  | yes | yes |  |
+| `ToastProvider` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `TransactionConfirmModal` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `TransactionList` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `TransactionStatusBadge` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `TrustlineManager` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `WalletConnectButton` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
+| `WalletSelectModal` |  | yes |  |  | yes |  |  |  |  |  |  |
 
 ## Hooks
 
-| Hook | contracts-template | default | defi | full | js-defi | js-full | js-minimal | js-template | minimal |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `useClipboard` |  | yes | yes | yes | yes | yes | yes | yes | yes |
-| `useContractDeploy` |  | yes |  | yes |  | yes |  | yes |  |
-| `useContractEventHistory` |  | yes |  | yes |  | yes |  | yes |  |
-| `useContractUpgrade` |  | yes |  | yes |  | yes |  | yes |  |
-| `useFederationLookup` |  | yes |  | yes |  |  |  |  |  |
-| `useHorizonStreaming` |  | yes |  | yes |  | yes |  | yes |  |
-| `useMultisigTransaction` |  | yes |  | yes |  | yes |  | yes |  |
-| `useOfferBook` |  | yes | yes | yes | yes | yes |  | yes |  |
-| `usePathPayment` |  |  | yes |  |  |  |  |  |  |
-| `usePrefersReducedMotion` |  | yes | yes | yes |  | yes |  | yes | yes |
-| `useSep24Interactive` |  | yes |  | yes |  | yes |  | yes |  |
-| `useSep30Recovery` |  | yes | yes | yes |  | yes |  | yes |  |
-| `useSep38Quote` |  | yes | yes | yes |  | yes |  | yes |  |
-| `useSep6` |  | yes |  | yes |  |  |  |  |  |
-| `useSorobanContract` |  | yes | yes | yes | yes | yes |  | yes |  |
-| `useSorobanEvents` |  | yes | yes | yes | yes | yes |  | yes |  |
-| `useStellarBalances` |  | yes | yes | yes | yes | yes | yes | yes | yes |
-| `useStellarPayment` |  | yes | yes | yes | yes | yes |  | yes |  |
-| `useStellarWallet` |  | yes | yes | yes | yes | yes | yes | yes | yes |
-| `useTransactionHistory` |  | yes | yes | yes | yes | yes |  | yes | yes |
-| `useTrustlines` |  | yes | yes | yes | yes | yes |  | yes |  |
+| Hook | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `index` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAccountData` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAccountEffects` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAccountMerge` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAccountOperations` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAssetIssuerTools` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useBumpSequence` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useClaimableBalanceList` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useClaimableBalances` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useClipboard` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
+| `useContractDeploy` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useContractEventHistory` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useContractRead` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useContractStorage` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useContractUpgrade` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useCreateClaimableBalance` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useFederationLookup` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useFeeEstimate` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useHorizonStreaming` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useLiquidityPool` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useMultisigTransaction` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useOfferBook` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
+| `usePathPayment` |  | yes | yes |  | yes |  |  |  |  |  |  |
+| `usePrefersReducedMotion` |  | yes | yes |  | yes |  | yes |  | yes | yes |  |
+| `useSep10Auth` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useSep12Kyc` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useSep24Interactive` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useSep30Recovery` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
+| `useSep38Quote` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
+| `useSep41Token` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useSep6` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useSignerAccount` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useSorobanContract` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
+| `useSorobanEvents` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
+| `useSponsoredReserves` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useStellarAccount` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useStellarBalances` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
+| `useStellarPayment` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
+| `useStellarWallet` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
+| `useTransactionHistory` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `useTrustlines` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |

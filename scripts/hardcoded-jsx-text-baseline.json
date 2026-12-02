@@ -1,12 +1,12 @@
 {
-  "src/templates/default/src/components/AccountSwitcher.tsx": [
+  "src\\templates\\default\\src\\components\\AccountSwitcher.tsx": [
     {
       "line": 133,
       "text": "Available Accounts (",
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/BalanceDisplay.tsx": [
+  "src\\templates\\default\\src\\components\\BalanceDisplay.tsx": [
     {
       "line": 145,
       "text": "Connect wallet to view balances",
@@ -53,7 +53,7 @@
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/ContractCallForm.tsx": [
+  "src\\templates\\default\\src\\components\\ContractCallForm.tsx": [
     {
       "line": 405,
       "text": "Call Contract Function",
@@ -91,7 +91,7 @@
     },
     {
       "line": 524,
-      "text": "Strings, integers, and booleans are auto-detected. For advanced types\n            (u128, bytes, etc.) use the",
+      "text": "Strings, integers, and booleans are auto-detected. For advanced types\r\n            (u128, bytes, etc.) use the",
       "kind": "jsx-text"
     },
     {
@@ -110,7 +110,7 @@
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/ContractCallPreview.tsx": [
+  "src\\templates\\default\\src\\components\\ContractCallPreview.tsx": [
     {
       "line": 168,
       "text": "Simulating contract call…",
@@ -197,21 +197,21 @@
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/EmptyState.stories.tsx": [
+  "src\\templates\\default\\src\\components\\EmptyState.stories.tsx": [
     {
       "line": 45,
       "text": "Connect Wallet",
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/ErrorBoundary.stories.tsx": [
+  "src\\templates\\default\\src\\components\\ErrorBoundary.stories.tsx": [
     {
       "line": 25,
       "text": "Everything is fine — this is the app rendering normally.",
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/ErrorBoundary.tsx": [
+  "src\\templates\\default\\src\\components\\ErrorBoundary.tsx": [
     {
       "line": 58,
       "text": "Something went wrong",
@@ -219,7 +219,7 @@
     },
     {
       "line": 61,
-      "text": "The app hit an unexpected error while rendering. You can try again\n              to recover.",
+      "text": "The app hit an unexpected error while rendering. You can try again\r\n              to recover.",
       "kind": "jsx-text"
     },
     {
@@ -233,7 +233,14 @@
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/LoadingBoundary.stories.tsx": [
+  "src\\templates\\default\\src\\components\\FeeSelector.tsx": [
+    {
+      "line": 98,
+      "text": "stroops",
+      "kind": "jsx-text"
+    }
+  ],
+  "src\\templates\\default\\src\\components\\LoadingBoundary.stories.tsx": [
     {
       "line": 25,
       "text": "Content has loaded.",
@@ -245,7 +252,7 @@
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/NetworkMismatchBanner.tsx": [
+  "src\\templates\\default\\src\\components\\NetworkMismatchBanner.tsx": [
     {
       "line": 55,
       "text": "Wallet network mismatch",
@@ -258,16 +265,38 @@
     },
     {
       "line": 58,
-      "text": ", but this app is\n            configured for",
+      "text": ", but this app is\r\n            configured for",
       "kind": "jsx-text"
     },
     {
       "line": 59,
-      "text": ". Signing a transaction now\n            will target your wallet&apos;s network, not the app&apos;s. Switch your\n            wallet&apos;s network, or switch the app&apos;s network, before signing.",
+      "text": ". Signing a transaction now\r\n            will target your wallet&apos;s network, not the app&apos;s. Switch your\r\n            wallet&apos;s network, or switch the app&apos;s network, before signing.",
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/NetworkSwitcher.tsx": [
+  "src\\templates\\default\\src\\components\\NetworkStatusIndicator.tsx": [
+    {
+      "line": 43,
+      "text": "Stellar network unreachable.",
+      "kind": "jsx-text"
+    },
+    {
+      "line": 43,
+      "text": "Horizon and Soroban\r\n          RPC are both down. Live updates are paused and will resume automatically.",
+      "kind": "jsx-text"
+    },
+    {
+      "line": 48,
+      "text": "Degraded connection.",
+      "kind": "jsx-text"
+    },
+    {
+      "line": 48,
+      "text": "is not responding.\r\n          Related updates are paused and will resume automatically.",
+      "kind": "jsx-text"
+    }
+  ],
+  "src\\templates\\default\\src\\components\\NetworkSwitcher.tsx": [
     {
       "line": 177,
       "text": "Add custom network",
@@ -359,93 +388,118 @@
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/ReceiveForm.tsx": [
+  "src\\templates\\default\\src\\components\\ReceiveForm.tsx": [
     {
-      "line": 222,
+      "line": 209,
+      "text": "Loading QR code",
+      "kind": "prop:aria-label"
+    },
+    {
+      "line": 218,
+      "text": "Download QR code as SVG",
+      "kind": "prop:aria-label"
+    },
+    {
+      "line": 223,
       "text": "Download QR",
       "kind": "jsx-text"
     },
     {
-      "line": 228,
+      "line": 229,
       "text": "Requesting",
       "kind": "jsx-text"
     },
     {
-      "line": 278,
+      "line": 279,
       "text": "Only send Stellar (XLM) and supported assets to this address.",
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/SendForm.tsx": [
+  "src\\templates\\default\\src\\components\\SendForm.tsx": [
     {
-      "line": 183,
+      "line": 188,
       "text": "Send Payment",
       "kind": "jsx-text"
     },
     {
-      "line": 208,
+      "line": 213,
       "text": "To",
       "kind": "jsx-text"
     },
     {
-      "line": 247,
+      "line": 220,
+      "text": "GABC...1234 or name*domain.com",
+      "kind": "prop:placeholder"
+    },
+    {
+      "line": 235,
+      "text": "Resolves to",
+      "kind": "jsx-text"
+    },
+    {
+      "line": 244,
+      "text": "Muxed: Base",
+      "kind": "jsx-text"
+    },
+    {
+      "line": 244,
+      "text": "• ID",
+      "kind": "jsx-text"
+    },
+    {
+      "line": 261,
       "text": "Asset",
       "kind": "jsx-text"
     },
     {
-      "line": 256,
+      "line": 270,
       "text": "XLM (Native)",
       "kind": "jsx-text"
     },
     {
-      "line": 270,
+      "line": 284,
       "text": "Amount (",
       "kind": "jsx-text"
     },
     {
-      "line": 312,
-      "text": "Memo (optional)",
-      "kind": "jsx-text"
-    },
-    {
-      "line": 343,
+      "line": 326,
       "text": "Fee Sponsor (optional fee-bump)",
       "kind": "jsx-text"
     },
     {
-      "line": 350,
+      "line": 333,
       "text": "GSPONSOR...1234",
       "kind": "prop:placeholder"
     },
     {
-      "line": 367,
+      "line": 350,
       "text": "Connect a wallet to send a payment.",
       "kind": "jsx-text"
     },
     {
-      "line": 371,
+      "line": 354,
       "text": "The connected wallet adapter does not support sending payments.",
       "kind": "jsx-text"
     },
     {
-      "line": 389,
+      "line": 372,
       "text": "This transaction is signed and ready, but needs the fee sponsor&apos;s\n            signature before it can be submitted. This wallet has no way to sign\n            on the sponsor&apos;s behalf — copy the XDR below and have the sponsor\n            sign and submit it from their own wallet.",
       "kind": "jsx-text"
     },
     {
-      "line": 397,
+      "line": 380,
       "text": "Unsigned fee-bump transaction XDR",
       "kind": "prop:aria-label"
     }
   ],
-  "src/templates/default/src/components/ThemeToggle.tsx": [
+  "src\\templates\\default\\src\\components\\ThemeToggle.tsx": [
     {
       "line": 40,
       "text": "Theme",
       "kind": "prop:aria-label"
     }
   ],
-  "src/templates/default/src/components/TransactionList.tsx": [
+  "src\\templates\\default\\src\\components\\TransactionList.tsx": [
     {
       "line": 283,
       "text": "Failed",
@@ -492,7 +546,7 @@
       "kind": "jsx-text"
     }
   ],
-  "src/templates/default/src/components/WalletConnectButton.tsx": [
+  "src\\templates\\default\\src\\components\\WalletConnectButton.tsx": [
     {
       "line": 181,
       "text": "Refresh balances",
