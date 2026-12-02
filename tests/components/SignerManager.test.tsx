@@ -18,7 +18,7 @@ import { I18nProvider } from "../../src/templates/default/src/contexts/I18nProvi
 import type {
   StellarAccountDetails,
   StellarAccountState,
-} from "../../src/templates/default/src/hooks/useStellarAccount";
+} from "../../src/templates/default/src/hooks/useSignerAccount";
 
 const MASTER_KEY = Keypair.random().publicKey();
 const COSIGNER_A = Keypair.random().publicKey();
@@ -40,9 +40,9 @@ await jest.unstable_mockModule("../../src/mocks/wallet-contexts-mock", () => ({
 }));
 
 await jest.unstable_mockModule(
-  "../../src/templates/default/src/hooks/useStellarAccount",
+  "../../src/templates/default/src/hooks/useSignerAccount",
   () => ({
-    useStellarAccount: () => mockHookState,
+    useSignerAccount: () => mockHookState,
   }),
 );
 

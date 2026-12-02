@@ -90,6 +90,7 @@ export function isUnsignedFeeBumpResult(
 }
 
 export const WalletContext = createContext<WalletContextState | undefined>(undefined);
+
 export const WalletConfigContext = createContext<unknown>(undefined);
 
 export function useWalletConfig() {

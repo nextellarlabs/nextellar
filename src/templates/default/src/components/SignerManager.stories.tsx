@@ -6,7 +6,7 @@ import SignerManager, { type SignerManagerProps } from './SignerManager';
 import {
   __setStellarAccountScenario,
   type StellarAccountScenario,
-} from '../../.storybook/mocks/useStellarAccount';
+} from '../../.storybook/mocks/useSignerAccount';
 
 type WalletContextValue = NonNullable<React.ContextType<typeof WalletContext>>;
 

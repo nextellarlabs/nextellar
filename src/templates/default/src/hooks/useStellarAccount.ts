@@ -1,14 +1,13 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { Horizon, Networks, StrKey } from '@stellar/stellar-sdk';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Horizon, Networks } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
 
 export interface StellarAccountSigner {
   key: string;
   weight: number;
   type: string;
-  sponsor?: string;
 }
 
 export interface StellarAccountThresholds {
@@ -24,200 +23,237 @@ export interface StellarAccountFlags {
   auth_clawback_enabled?: boolean;
 }
 
-export interface StellarAccountDetails {
+/** The Horizon account fields commonly needed to inspect account authority and sponsorship. */
+export interface StellarAccount {
   id: string;
-  accountId: string;
+  account_id: string;
   sequence: string;
-  subentryCount: number;
-  homeDomain?: string;
+  subentry_count: number;
   thresholds: StellarAccountThresholds;
   flags: StellarAccountFlags;
   signers: StellarAccountSigner[];
+  /** Empty when the account has no home domain (Horizon omits the field). */
+  home_domain: string;
+  num_sponsoring?: number;
+  num_sponsored?: number;
+  sponsor?: string;
 }
 
 export interface UseStellarAccountOptions {
   horizonUrl?: string;
-  networkPassphrase?: string;
+  network?: 'TESTNET' | 'PUBLIC';
 }
 
 export interface StellarAccountState {
-  account: StellarAccountDetails | null;
-  signers: StellarAccountSigner[];
-  thresholds: StellarAccountThresholds | null;
-  flags: StellarAccountFlags | null;
-  sequence: string | null;
-  exists: boolean;
+  account: StellarAccount | null;
   loading: boolean;
   error: Error | null;
-  horizonUrl: string;
   networkPassphrase: string;
   refresh: () => Promise<void>;
 }
 
 const DEFAULT_HORIZON_URL = 'https://horizon-testnet.stellar.org';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function parseAccount(value: unknown): StellarAccount {
+  if (!isRecord(value) || !isRecord(value.thresholds) || !isRecord(value.flags)) {
+    throw new Error('Invalid account structure received from Horizon');
+  }
+
+  const { thresholds, flags } = value;
+  const isNumber = (item: unknown): item is number => typeof item === 'number';
+  const isBoolean = (item: unknown): item is boolean => typeof item === 'boolean';
+
+  if (
+    typeof value.id !== 'string' ||
+    typeof value.account_id !== 'string' ||
+    typeof value.sequence !== 'string' ||
+    !isNumber(value.subentry_count) ||
+    !isNumber(thresholds.low_threshold) ||
+    !isNumber(thresholds.med_threshold) ||
+    !isNumber(thresholds.high_threshold) ||
+    !isBoolean(flags.auth_required) ||
+    !isBoolean(flags.auth_revocable) ||
+    !isBoolean(flags.auth_immutable) ||
+    (flags.auth_clawback_enabled !== undefined &&
+      typeof flags.auth_clawback_enabled !== 'boolean') ||
+    !Array.isArray(value.signers) ||
+    (value.home_domain !== undefined && typeof value.home_domain !== 'string')
+  ) {
+    throw new Error('Invalid account structure received from Horizon');
+  }
+
+  const signers = value.signers.map((signer): StellarAccountSigner => {
+    if (
+      !isRecord(signer) ||
+      typeof signer.key !== 'string' ||
+      !isNumber(signer.weight) ||
+      typeof signer.type !== 'string'
+    ) {
+      throw new Error('Invalid account signer received from Horizon');
+    }
+
+    return { key: signer.key, weight: signer.weight, type: signer.type };
+  });
+
+  return {
+    id: value.id,
+    account_id: value.account_id,
+    sequence: value.sequence,
+    subentry_count: value.subentry_count,
+    thresholds: {
+      low_threshold: thresholds.low_threshold,
+      med_threshold: thresholds.med_threshold,
+      high_threshold: thresholds.high_threshold,
+    },
+    flags: {
+      auth_required: flags.auth_required,
+      auth_revocable: flags.auth_revocable,
+      auth_immutable: flags.auth_immutable,
+      ...(flags.auth_clawback_enabled === undefined
+        ? {}
+        : { auth_clawback_enabled: flags.auth_clawback_enabled }),
+    },
+    signers,
+    home_domain: value.home_domain ?? '',
+    ...(isNumber(value.num_sponsoring) ? { num_sponsoring: value.num_sponsoring } : {}),
+    ...(isNumber(value.num_sponsored) ? { num_sponsored: value.num_sponsored } : {}),
+    ...(typeof value.sponsor === 'string' ? { sponsor: value.sponsor } : {}),
+  };
+}
+
+function getErrorStatus(error: unknown): number | undefined {
+  if (!isRecord(error) || !isRecord(error.response)) return undefined;
+  return typeof error.response.status === 'number' ? error.response.status : undefined;
+}
+
+function getErrorName(error: unknown): string | undefined {
+  return isRecord(error) && typeof error.name === 'string' ? error.name : undefined;
+}
+
+function getErrorMessage(error: unknown): string | undefined {
+  return isRecord(error) && typeof error.message === 'string' ? error.message : undefined;
+}
+
 /**
- * Fetches full Stellar account metadata (signers, thresholds, flags, sequence)
- * from Horizon. Handles unfunded 404 accounts gracefully (`exists: false`,
- * `account: null`, `error: null`) without throwing.
+ * Fetches account authority, network flags, home domain, and sponsorship details.
+ * Unfunded accounts resolve to `account: null` without setting an error.
  */
 export function useStellarAccount(
   publicKey?: string | null,
   options: UseStellarAccountOptions = {},
 ): StellarAccountState {
   const providerConfig = useWalletConfig();
-  const horizonUrl =
-    options.horizonUrl ?? providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL;
-  const networkPassphrase =
-    options.networkPassphrase ?? providerConfig?.network ?? Networks.TESTNET;
+  const horizonUrl = options.horizonUrl ?? providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL;
+  const network = options.network ?? 'TESTNET';
+  const networkPassphrase = network === 'PUBLIC' ? Networks.PUBLIC : Networks.TESTNET;
 
-  const [account, setAccount] = useState<StellarAccountDetails | null>(null);
-  const [exists, setExists] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [account, setAccount] = useState<StellarAccount | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-
-  const serverRef = useRef<{ url: string; client: Horizon.Server } | null>(null);
-  const requestSeqRef = useRef(0);
-  const mountedRef = useRef(true);
+  const serverRef = useRef<Horizon.Server | null>(null);
+  const lastHorizonUrlRef = useRef('');
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+    if (lastHorizonUrlRef.current === horizonUrl) return;
 
-  const getServer = useCallback((): Horizon.Server => {
-    if (!serverRef.current || serverRef.current.url !== horizonUrl) {
-      serverRef.current = {
-        url: horizonUrl,
-        client: new Horizon.Server(horizonUrl),
-      };
+    try {
+      serverRef.current = new Horizon.Server(horizonUrl);
+      lastHorizonUrlRef.current = horizonUrl;
+    } catch (cause) {
+      const initializationError = new Error(`Invalid Horizon URL: ${horizonUrl}`, { cause });
+      setError(initializationError);
+      serverRef.current = null;
     }
-    return serverRef.current.client;
   }, [horizonUrl]);
 
   const refresh = useCallback(async (): Promise<void> => {
-    const trimmedKey = publicKey?.trim() ?? '';
-    if (!trimmedKey) {
+    const requestId = ++requestIdRef.current;
+
+    if (!publicKey) {
       setAccount(null);
-      setExists(false);
       setLoading(false);
       setError(null);
       return;
     }
 
-    if (!StrKey.isValidEd25519PublicKey(trimmedKey)) {
-      setAccount(null);
-      setExists(false);
+    if (typeof window === 'undefined') {
+      setError(new Error('Browser environment required'));
       setLoading(false);
-      setError(new Error('Invalid Stellar public key format'));
       return;
     }
 
-    const seq = ++requestSeqRef.current;
+    if (publicKey.length !== 56 || !publicKey.startsWith('G')) {
+      setError(new Error('Invalid Stellar public key format'));
+      setLoading(false);
+      return;
+    }
+
+    if (!serverRef.current) {
+      setError(new Error('Horizon server not initialized'));
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError(null);
 
     try {
-      const server = getServer();
-      const raw = await server.accounts().accountId(trimmedKey).call();
-
-      if (!mountedRef.current || seq !== requestSeqRef.current) {
-        return;
-      }
-
-      const mappedSigners: StellarAccountSigner[] = Array.isArray(raw.signers)
-        ? raw.signers.map((s) => {
-            const sponsor =
-              'sponsor' in s && typeof s.sponsor === 'string'
-                ? s.sponsor
-                : undefined;
-            return {
-              key: s.key,
-              weight: Number(s.weight),
-              type: s.type,
-              ...(sponsor ? { sponsor } : {}),
-            };
-          })
-        : [];
-
-      const mappedThresholds: StellarAccountThresholds = {
-        low_threshold: Number(raw.thresholds?.low_threshold ?? 0),
-        med_threshold: Number(raw.thresholds?.med_threshold ?? 0),
-        high_threshold: Number(raw.thresholds?.high_threshold ?? 0),
-      };
-
-      const mappedFlags: StellarAccountFlags = {
-        auth_required: Boolean(raw.flags?.auth_required),
-        auth_revocable: Boolean(raw.flags?.auth_revocable),
-        auth_immutable: Boolean(raw.flags?.auth_immutable),
-        ...(raw.flags && 'auth_clawback_enabled' in raw.flags
-          ? { auth_clawback_enabled: Boolean(raw.flags.auth_clawback_enabled) }
-          : {}),
-      };
-
-      const details: StellarAccountDetails = {
-        id: raw.id ?? trimmedKey,
-        accountId: raw.account_id ?? trimmedKey,
-        sequence: String(raw.sequence),
-        subentryCount: Number(raw.subentry_count ?? 0),
-        ...(raw.home_domain ? { homeDomain: raw.home_domain } : {}),
-        thresholds: mappedThresholds,
-        flags: mappedFlags,
-        signers: mappedSigners,
-      };
-
-      setAccount(details);
-      setExists(true);
-      setError(null);
-    } catch (err: unknown) {
-      if (!mountedRef.current || seq !== requestSeqRef.current) {
-        return;
-      }
-
-      const errObj = err as {
-        response?: { status?: number };
-        name?: string;
-        message?: string;
-      };
-
-      if (
-        errObj?.response?.status === 404 ||
-        errObj?.name === 'NotFoundError'
-      ) {
-        setAccount(null);
-        setExists(false);
+      const response = await serverRef.current.accounts().accountId(publicKey).call();
+      const parsedAccount = parseAccount(response);
+      if (requestId === requestIdRef.current) {
+        setAccount(parsedAccount);
         setError(null);
+      }
+    } catch (cause: unknown) {
+      const status = getErrorStatus(cause);
+      const message = getErrorMessage(cause);
+
+      if (status === 404 || getErrorName(cause) === 'NotFoundError') {
+        if (requestId === requestIdRef.current) {
+          setAccount(null);
+          setError(null);
+        }
       } else {
-        const wrapped =
-          err instanceof Error
-            ? err
-            : new Error(errObj?.message || 'Failed to load Stellar account');
-        setError(wrapped);
+        let nextError: Error;
+        if (message?.includes('fetch') || (status !== undefined && status >= 500)) {
+          nextError = new Error(`Network error: ${message || 'Failed to connect to Horizon'}`);
+        } else if (status !== undefined && status >= 400) {
+          nextError = new Error(
+            `Client error: ${message || 'Invalid request to Horizon'} (Status: ${status})`,
+          );
+        } else {
+          nextError = cause instanceof Error ? cause : new Error('Unknown error fetching Stellar account');
+        }
+
+        if (requestId === requestIdRef.current) {
+          setError(nextError);
+          console.error('Error fetching Stellar account:', nextError);
+        }
       }
     } finally {
-      if (mountedRef.current && seq === requestSeqRef.current) {
-        setLoading(false);
-      }
+      if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, [publicKey, getServer]);
+  }, [horizonUrl, publicKey]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    setAccount(null);
+    setError(null);
 
-  return {
-    account,
-    signers: account?.signers ?? [],
-    thresholds: account?.thresholds ?? null,
-    flags: account?.flags ?? null,
-    sequence: account?.sequence ?? null,
-    exists,
-    loading,
-    error,
-    horizonUrl,
-    networkPassphrase,
-    refresh,
-  };
+    if (!publicKey) {
+      setLoading(false);
+      return;
+    }
+
+    void refresh();
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, [publicKey, refresh]);
+
+  return { account, loading, error, networkPassphrase, refresh };
 }

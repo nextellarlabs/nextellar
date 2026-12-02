@@ -30,6 +30,8 @@ import WalletConnectButton from "../src/templates/default/src/components/WalletC
 import AccountSwitcher from "../src/templates/default/src/components/AccountSwitcher";
 import AddressInput from "../src/templates/default/src/components/AddressInput";
 import SignerManager from "../src/templates/default/src/components/SignerManager";
+import TransactionConfirmModal from "../src/templates/default/src/components/TransactionConfirmModal";
+import { I18nProvider } from "../src/templates/default/src/contexts/I18nProvider";
 import {
   ACCOUNT_MAIN,
   ACCOUNT_SECOND,
@@ -179,6 +181,26 @@ describe("accessibility (#946)", () => {
 
       fireEvent.keyDown(document, { key: "Escape" });
       expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("TransactionConfirmModal", () => {
+    it("has no axe violations when open", async () => {
+      const { container } = render(
+        React.createElement(
+          I18nProvider,
+          null,
+          React.createElement(TransactionConfirmModal, {
+            open: true,
+            operations: [{ type: "Payment", summary: "Send 25 XLM to GABC…WXYZ" }],
+            fee: { amount: "100", asset: "stroops" },
+            onConfirm: () => {},
+            onCancel: () => {},
+          }),
+        ),
+      );
+
+      expect(await axe(container)).toHaveNoViolations();
     });
   });
 

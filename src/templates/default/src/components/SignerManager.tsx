@@ -22,10 +22,10 @@ import {
   useTranslation,
 } from '../contexts/I18nProvider';
 import {
-  useStellarAccount,
+  useSignerAccount,
   type StellarAccountSigner,
   type StellarAccountThresholds,
-} from '../hooks/useStellarAccount';
+} from '../hooks/useSignerAccount';
 import AddressInput, { type AddressValidationResult } from './AddressInput';
 
 export type LockoutRiskCode =
@@ -262,7 +262,7 @@ function SignerManagerInner({
     error,
     networkPassphrase: activeNetworkPassphrase,
     refresh,
-  } = useStellarAccount(resolvedAddress || null, {
+  } = useSignerAccount(resolvedAddress || null, {
     horizonUrl: horizonUrl ?? walletConfig?.horizonUrl,
     networkPassphrase: networkPassphrase ?? walletConfig?.network,
   });
@@ -1037,7 +1037,7 @@ function SignerManagerInner({
 
 /**
  * Multisig signer & threshold management component for the default Nextellar
- * template. Reads on-chain account state via `useStellarAccount`, warns before
+ * template. Reads on-chain account state via `useSignerAccount`, warns before
  * configurations that could lock the account, and builds unsigned `setOptions`
  * transactions via `@stellar/stellar-sdk`.
  */
