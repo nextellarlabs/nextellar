@@ -18,6 +18,7 @@ import {
   templateForcesContracts,
 } from "./templates.js";
 import { printError, printWarning } from "./feedback.js";
+import { applyPwaOverlay } from "./pwa.js";
 import {
   assertPackageManagerMatches,
   detectWorkspace,
@@ -26,6 +27,7 @@ import {
   isCoveredByWorkspace,
   removeNestedLockfiles,
   resolveWorkspaceTarget,
+  wireWorkspaceContracts,
   type WorkspaceInfo,
 } from "./workspace.js";
 
@@ -37,6 +39,9 @@ export interface ScaffoldOptions {
   useTs: boolean;
   template?: string;
   withContracts?: boolean;
+  withDevcontainer?: boolean;
+  /** Add a PWA manifest, icons, offline shell and service worker (#1496). */
+  withPwa?: boolean;
   horizonUrl?: string;
   sorobanUrl?: string;
   wallets?: string[];
@@ -48,6 +53,8 @@ export interface ScaffoldOptions {
   cliVersion?: string;
   force?: boolean;
   dryRun?: boolean;
+  /** Include the generated project's GitHub Actions validation workflow. */
+  withCi?: boolean;
   git?: boolean;
   /**
    * Scaffold into an existing npm/yarn/pnpm/bun workspace (#1117). `true`
@@ -82,6 +89,8 @@ export async function scaffold(
     useTs,
     template,
     withContracts: withContractsOption,
+    withDevcontainer,
+    withPwa,
     horizonUrl,
     sorobanUrl,
     wallets,
@@ -93,6 +102,7 @@ export async function scaffold(
     force,
     defaults,
     dryRun,
+    withCi,
     git,
     workspace,
   } = options;
@@ -129,6 +139,7 @@ export async function scaffold(
   const overlayTemplateName = resolveTemplateOverlayDir(templateName, useTs);
   const withContracts =
     !!withContractsOption || templateForcesContracts(templateName);
+  const pwaOverlay = !!withPwa;
 
   // Validate custom URL overrides if provided
   if (horizonUrl) {
@@ -217,6 +228,7 @@ export async function scaffold(
     );
     console.log(`  ${pc.cyan("Target:")}     ${targetDir}`);
     console.log(`  ${pc.cyan("Contracts:")}  ${withContracts ? "Yes" : "No"}`);
+    console.log(`  ${pc.cyan("PWA:")}        ${pwaOverlay ? "Yes" : "No"}`);
     console.log(
       `  ${pc.cyan("Network:")}    ${horizonUrl && horizonUrl.includes("public") ? "PUBLIC" : "TESTNET"}`,
     );
@@ -224,6 +236,9 @@ export async function scaffold(
       `  ${pc.cyan("Wallets:")}    ${(wallets && wallets.length > 0 ? wallets : ["freighter", "albedo", "lobstr"]).join(", ")}`,
     );
     console.log(`  ${pc.cyan("Pkg manager:")} ${finalPackageManager}`);
+    console.log(
+      `  ${pc.cyan("CI workflow:")}  ${withCi ? "GitHub Actions (lint, typecheck, test, build)" : "No"}`,
+    );
     if (workspaceInfo && workspaceTarget) {
       console.log(`  ${pc.cyan("Workspace:")}  ${workspaceInfo.root}`);
       console.log(
@@ -278,6 +293,31 @@ export async function scaffold(
         for (const f of contractFiles) {
           console.log(`    ${pc.yellow("+")} ${f}`);
         }
+      }
+    }
+
+    if (withDevcontainer) {
+      const devcontainerDir = path.join(templateRoot, "devcontainer-template");
+      if (await fs.pathExists(devcontainerDir)) {
+        console.log(`    ${pc.blue("+")} ${pc.dim("(devcontainer overlay)")}`);
+        const devcontainerFiles = await walkDir(devcontainerDir, "");
+        for (const f of devcontainerFiles) {
+          console.log(`    ${pc.blue("+")} ${f}`);
+        }
+      }
+    }
+
+    if (pwaOverlay) {
+      const pwaDir = path.join(templateRoot, "pwa-template");
+      if (await fs.pathExists(pwaDir)) {
+        console.log(`    ${pc.magenta("+")} ${pc.dim("(pwa overlay)")}`);
+        const pwaFiles = await walkDir(pwaDir, "");
+        for (const f of pwaFiles) {
+          console.log(`    ${pc.magenta("+")} ${f}`);
+        }
+        console.log(
+          `    ${pc.magenta("+")} src/components/PwaRegistration.${useTs ? "tsx" : "jsx"}`,
+        );
       }
     }
 
@@ -365,6 +405,19 @@ export async function scaffold(
         preserveTimestamps: true,
       });
     }
+
+    if (withDevcontainer) {
+      const devcontainerDir = path.join(templateRoot, "devcontainer-template");
+      if (!(await fs.pathExists(devcontainerDir))) {
+        throw new Error(
+          `Devcontainer template is missing from ${templateRoot}.`,
+        );
+      }
+      await fs.copy(devcontainerDir, targetDir, {
+        preserveTimestamps: true,
+      });
+    }
+
     filesScaffolded = true;
 
     // A workspace package must not carry its own lockfile: the root
@@ -392,6 +445,10 @@ export async function scaffold(
         pkgJson.scripts["contracts:build"] =
           "cd contracts && stellar contract build";
         pkgJson.scripts["contracts:test"] = "cd contracts && cargo test";
+        pkgJson.scripts["contracts:bindings"] =
+          "cd contracts && stellar contract bindings typescript --wasm target/wasm32-unknown-unknown/release/*.wasm --output-dir ../src/lib/bindings --overwrite";
+        pkgJson.scripts["generate:bindings"] =
+          "cd contracts && stellar contract bindings typescript --wasm target/wasm32-unknown-unknown/release/*.wasm --output-dir ../src/lib/bindings --overwrite";
         await fs.writeJson(pkgJsonPath, pkgJson, { spaces: 2 });
       }
 
@@ -399,6 +456,18 @@ export async function scaffold(
       await fs.appendFile(
         envExamplePath,
         `\n# Soroban Smart Contracts\nNEXT_PUBLIC_HELLO_WORLD_CONTRACT_ID=C_REPLACE_WITH_YOUR_CONTRACT_ID\n`,
+      );
+    }
+
+    if (pwaOverlay) {
+      const pwa = await applyPwaOverlay({
+        targetDir,
+        templatesRoot: templateRoot,
+        appName: packageName,
+        useTs,
+      });
+      console.log(
+        `✔️  Added the PWA overlay (${pwa.files.length} files: manifest, icons, service worker, offline shell).`,
       );
     }
 
@@ -488,6 +557,12 @@ export async function scaffold(
       if (registered) {
         console.log(
           `✔️  Added "${workspaceTarget.relativeDir}" to ${workspaceInfo.configSource} workspaces.`,
+        );
+      }
+      if (withContracts) {
+        await wireWorkspaceContracts(workspaceInfo);
+        console.log(
+          `✔️  Wired contracts:build and generate:bindings across workspace packages.`,
         );
       }
     }
