@@ -11,6 +11,12 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- Default template: a same-origin `/api/horizon/[...path]` proxy forwards an
+  allowlisted set of read-only Horizon paths with the provider API key injected
+  server-side, short-lived GET caching, and rate-limit header passthrough.
+  Client hooks opt in with `NEXT_PUBLIC_HORIZON_PROXY=true`, keeping hosted
+  Horizon keys out of `NEXT_PUBLIC_*` variables. See `docs/horizon-proxy.md`.
+  (#1461)
 - `useSep10Auth` hook in the default template (feature `sep10-auth`): fetches
   the SEP-10 challenge from the anchor's `WEB_AUTH_ENDPOINT`, verifies it
   before signing, signs it with the connected wallet and returns the JWT,

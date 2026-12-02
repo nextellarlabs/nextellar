@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useWalletConfig } from '../contexts'
+import { resolveHorizonUrl } from '../lib/horizonProxy'
 import { classifyHorizonError } from '../lib/horizon-errors'
 import { useNetworkPaused } from '../contexts/NetworkStatusContext'
 
@@ -46,6 +47,10 @@ export function useOfferBook(
         pollIntervalMs = null,
     } = opts
 
+    // Opt-in (#1461): route the order-book read through the same-origin proxy
+    // so a hosted provider's API key stays server-side. No-op when disabled.
+    const effectiveHorizonUrl = resolveHorizonUrl(horizonUrl)
+
     const [bids, setBids] = useState<Offer[]>([])
     const [asks, setAsks] = useState<Offer[]>([])
     const [loading, setLoading] = useState(false)
@@ -69,7 +74,7 @@ export function useOfferBook(
                 limit: String(limit),
             })
 
-            const res = await fetch(`${horizonUrl}/order_book?${search.toString()}`)
+            const res = await fetch(`${effectiveHorizonUrl}/order_book?${search.toString()}`)
             if (!res.ok) {
                 throw Object.assign(new Error(`Horizon error ${res.status}`), { status: res.status })
             }
@@ -91,7 +96,7 @@ export function useOfferBook(
         } finally {
             setLoading(false)
         }
-    }, [buying, selling, horizonUrl, limit])
+    }, [buying, selling, effectiveHorizonUrl, limit])
 
     const refresh = useCallback(async () => { await fetchOrderbook() }, [fetchOrderbook])
     const stopPolling = useCallback(() => {

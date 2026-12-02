@@ -24,12 +24,14 @@ export interface FeatureDef {
 export const SUPPORT_FILES = [
   "lib/horizon-errors.ts",
   "lib/stellarResultCodes.ts",
+  "lib/horizonProxy.ts",
   "contexts/NetworkStatusContext.ts",
 ];
 
 export const HORIZON_ERROR_LIBS = [
   "lib/horizon-errors.ts",
   "lib/stellarResultCodes.ts",
+  "lib/horizonProxy.ts",
 ];
 
 const FEATURES: Record<string, FeatureDef> = {
