@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import type { ComponentType } from 'react';
 import { I18nProvider } from '../contexts/I18nProvider';
 import { WalletContext } from '../contexts/WalletProvider';
-import { __setClaimableScenario, type ClaimableScenario } from '../../.storybook/mocks/useClaimableBalances';
+import { __setClaimableScenario, type ClaimableScenario } from '../../.storybook/mocks/useClaimableBalanceList';
 import ClaimableBalanceList from './ClaimableBalanceList';
 
 const ADDRESS = 'GAKAESXZZO3PJPEI5FNXGFOIANZJU7NAMNU753SGVSY7GF2KK55DALUQ';

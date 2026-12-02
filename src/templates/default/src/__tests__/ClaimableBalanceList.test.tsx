@@ -2,14 +2,14 @@
 import { jest } from '@jest/globals';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import type { ClaimableBalance } from '../hooks/useClaimableBalances';
+import type { ClaimableBalance } from '../hooks/useClaimableBalanceList';
 
 const mockUseClaimableBalances = jest.fn();
 const mockClaim = jest.fn<(...args: string[]) => Promise<void>>();
 const mockRefresh = jest.fn();
 
-await jest.unstable_mockModule('../hooks/useClaimableBalances', () => ({
-  useClaimableBalances: mockUseClaimableBalances,
+await jest.unstable_mockModule('../hooks/useClaimableBalanceList', () => ({
+  useClaimableBalanceList: mockUseClaimableBalances,
   canClaimBalance: (balance: ClaimableBalance, key: string) =>
     balance.claimants.some(({ destination, predicate }) => destination === key && 'unconditional' in predicate && predicate.unconditional),
 }));

@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from 'react';
 import { useWallet } from '../contexts';
 import { useTranslation } from '../contexts/I18nProvider';
-import { canClaimBalance, useClaimableBalances } from '../hooks/useClaimableBalances';
+import { canClaimBalance, useClaimableBalanceList } from '../hooks/useClaimableBalanceList';
 
 export interface ClaimableBalanceListProps {
   /** Defaults to the connected wallet's public key. Other accounts are read only. */
@@ -23,7 +23,7 @@ export default function ClaimableBalanceList({
   const wallet = useWallet();
   const address = publicKey ?? (wallet.connected ? wallet.publicKey : undefined);
   const { balances, loading, error, refresh, claim, claimingId, claimError, claimedId } =
-    useClaimableBalances(address, horizonUrl);
+    useClaimableBalanceList(address, horizonUrl);
   const [now, setNow] = useState(() => Date.now());
 
   // Predicate deadlines can pass while the list remains open.
