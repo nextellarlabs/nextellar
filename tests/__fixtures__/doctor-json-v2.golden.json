@@ -118,7 +118,7 @@
       "detail": "Not present (only needed for apps that issue assets)"
     }
   ],
-  "passed": 13,
+  "passed": 14,
   "failed": 0,
   "requiredFailures": 0
 }
