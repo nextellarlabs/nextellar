@@ -34,6 +34,10 @@ const config: StorybookConfig = {
             dirname,
             "./mocks/useStellarBalances.ts"
           ),
+          "../hooks/useClaimableBalanceList": path.resolve(
+            dirname,
+            "./mocks/useClaimableBalanceList.ts"
+          ),
           // Storybook-only mock so ContractCallForm stories simulate and
           // build contract calls without reaching a live Soroban RPC.
           "../hooks/useSorobanContract": path.resolve(
