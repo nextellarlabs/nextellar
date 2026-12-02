@@ -5,11 +5,11 @@ import { AlertCircle, Droplets, RefreshCw, ArrowDownToLine, ArrowUpFromLine } fr
 import { useWallet } from '../contexts';
 import { useTranslation } from '../contexts/I18nProvider';
 import {
-  useLiquidityPool,
+  useLiquidityPoolData,
   type DepositParams,
   type WithdrawParams,
   type PoolReserve,
-} from '../hooks/useLiquidityPool';
+} from '../hooks/useLiquidityPoolData';
 import { SkeletonList } from './Skeleton';
 import EmptyState from './EmptyState';
 
@@ -118,7 +118,7 @@ export default function LiquidityPoolCard({
     refresh,
     deposit,
     withdraw,
-  } = useLiquidityPool(poolId, {
+  } = useLiquidityPoolData(poolId, {
     publicKey: address,
     ...(horizonUrl ? { horizonUrl } : {}),
     pollIntervalMs,

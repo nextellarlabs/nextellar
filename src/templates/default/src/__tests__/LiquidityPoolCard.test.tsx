@@ -10,8 +10,8 @@ const mockRefresh = jest.fn<() => Promise<void>>();
 const mockDeposit = jest.fn<(params: { maxAmountA: string; maxAmountB: string }) => Promise<void>>();
 const mockWithdraw = jest.fn<(params: { amount: string }) => Promise<void>>();
 
-await jest.unstable_mockModule('../hooks/useLiquidityPool', () => ({
-  useLiquidityPool: mockUseLiquidityPool,
+await jest.unstable_mockModule('../hooks/useLiquidityPoolData', () => ({
+  useLiquidityPoolData: mockUseLiquidityPool,
 }));
 
 const { default: LiquidityPoolCard } = await import('../components/LiquidityPoolCard');

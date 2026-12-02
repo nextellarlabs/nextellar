@@ -6,7 +6,7 @@ import LiquidityPoolCard from './LiquidityPoolCard';
 import {
   __setLiquidityPoolScenario,
   type LiquidityPoolScenario,
-} from '../../.storybook/mocks/useLiquidityPool';
+} from '../../.storybook/mocks/useLiquidityPoolData';
 
 type WalletContextValue = NonNullable<React.ContextType<typeof WalletContext>>;
 

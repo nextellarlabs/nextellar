@@ -3,7 +3,10 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Horizon } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
+import { isHorizonProxyEnabled, resolveHorizonUrl } from '../lib/horizonProxy';
 import { useHorizonStreaming } from './useHorizonStreaming';
+import { classifyHorizonError, toThrowableHorizonError } from '../lib/horizon-errors';
+import { useNetworkPaused } from '../contexts/NetworkStatusContext';
 
 /**
  * Balance interface matching Stellar Horizon API format
@@ -95,11 +98,17 @@ export function useStellarBalances(
 ): StellarBalancesState {
   // Auto-consume provider config as fallback
   const providerConfig = useWalletConfig();
+  // Horizon known to be down (NetworkStatusProvider): stop polling, resume on recovery.
+  const paused = useNetworkPaused('horizon');
   const { 
     horizonUrl = providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL, 
     pollIntervalMs,
     enableStreaming = false,
   } = options;
+
+  // Opt-in (#1461): route reads through the same-origin proxy so a hosted
+  // provider's key stays server-side. With the flag unset this is a no-op.
+  const effectiveHorizonUrl = resolveHorizonUrl(horizonUrl);
   
   // State management
   const [balances, setBalances] = useState<Balance[]>([]);
@@ -114,16 +123,16 @@ export function useStellarBalances(
   
   // Initialize Horizon server instance when URL changes
   useEffect(() => {
-    if (lastHorizonUrlRef.current !== horizonUrl) {
+    if (lastHorizonUrlRef.current !== effectiveHorizonUrl) {
       try {
-        serverRef.current = new Horizon.Server(horizonUrl);
-        lastHorizonUrlRef.current = horizonUrl;
+        serverRef.current = new Horizon.Server(effectiveHorizonUrl);
+        lastHorizonUrlRef.current = effectiveHorizonUrl;
       } catch (err) {
         console.error('Failed to initialize Horizon server:', err);
-        setError(new Error(`Invalid Horizon URL: ${horizonUrl}`));
+        setError(new Error(`Invalid Horizon URL: ${effectiveHorizonUrl}`));
       }
     }
-  }, [horizonUrl]);
+  }, [effectiveHorizonUrl]);
 
   /**
    * Stop polling if active
@@ -174,31 +183,24 @@ export function useStellarBalances(
 
       return mappedBalances;
     } catch (err: unknown) {
-      // Handle specific error cases
-      if (err && typeof err === 'object' && 'response' in err && (err as { response?: { status?: number } }).response?.status === 404) {
-        // Account doesn't exist on network (needs funding) - this is not an error
+      const horizonError = classifyHorizonError(err, { context: 'read' });
+
+      // Account doesn't exist on network (needs funding) - this is not an error
+      if (horizonError.kind === 'not_found') {
         return [];
       }
-      
-      // Network or server errors
-      const errorObj = err as { message?: string; response?: { status?: number } };
-      if (errorObj?.message?.includes('fetch') || (errorObj.response?.status && errorObj.response.status >= 500)) {
-        throw new Error(`Network error: ${errorObj.message || 'Failed to connect to Horizon'}`);
-      }
-      
-      // Client errors (400-499)
-      if (errorObj.response?.status && errorObj.response.status >= 400 && errorObj.response.status < 500) {
+
+      // Client errors (400-499, excluding 404 and 429, which have their own kinds)
+      if (horizonError.kind === 'bad_request' || horizonError.kind === 'client_error') {
         console.error('Horizon client error details:', {
-          status: errorObj.response.status,
-          message: errorObj.message,
+          status: horizonError.status,
+          message: err instanceof Error ? err.message : undefined,
           publicKey: key,
           horizonUrl: lastHorizonUrlRef.current
         });
-        throw new Error(`Client error: ${errorObj.message || 'Invalid request to Horizon'} (Status: ${errorObj.response.status})`);
       }
-      
-      // Re-throw with more context
-      throw err instanceof Error ? err : new Error('Unknown error fetching balances');
+
+      throw toThrowableHorizonError(err, horizonError, 'Unknown error fetching balances');
     }
   }, [isValidPublicKey]);
 
@@ -249,8 +251,11 @@ export function useStellarBalances(
   }, [publicKey, fetchBalances]);
 
   useHorizonStreaming(publicKey, refresh, {
-    horizonUrl,
-    enabled: enableStreaming,
+    horizonUrl: effectiveHorizonUrl,
+    // The proxy caches and buffers reads; it is not an SSE endpoint, so keep
+    // streaming on the direct URL path (polling refresh still works through
+    // the proxy).
+    enabled: enableStreaming && !isHorizonProxyEnabled(),
     pollIntervalMs: pollIntervalMs ?? 15_000,
     streamType: 'payments',
   });
@@ -267,6 +272,12 @@ export function useStellarBalances(
       setBalances([]);
       setLoading(false);
       setError(null);
+      return;
+    }
+
+    // Horizon is down: stay idle. This effect re-runs when `paused` clears,
+    // which refreshes once and restarts polling.
+    if (paused) {
       return;
     }
 
@@ -289,7 +300,7 @@ export function useStellarBalances(
     return () => {
       stopPolling();
     };
-  }, [publicKey, pollIntervalMs, refresh, stopPolling]);
+  }, [publicKey, pollIntervalMs, paused, refresh, stopPolling]);
 
   // Cleanup on unmount
   useEffect(() => {

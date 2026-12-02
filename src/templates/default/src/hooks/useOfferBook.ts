@@ -1,5 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useWalletConfig } from '../contexts'
+import { resolveHorizonUrl } from '../lib/horizonProxy'
+import { classifyHorizonError } from '../lib/horizon-errors'
+import { useNetworkPaused } from '../contexts/NetworkStatusContext'
 
 export type Offer = {
     price: string
@@ -36,11 +39,17 @@ export function useOfferBook(
 ): ReturnType {
     // Auto-consume provider config as fallback
     const providerConfig = useWalletConfig();
+    // Horizon known to be down (NetworkStatusProvider): stop polling, resume on recovery.
+    const paused = useNetworkPaused('horizon');
     const {
         horizonUrl = providerConfig?.horizonUrl ?? 'https://horizon.stellar.org',
         limit = 20,
         pollIntervalMs = null,
     } = opts
+
+    // Opt-in (#1461): route the order-book read through the same-origin proxy
+    // so a hosted provider's API key stays server-side. No-op when disabled.
+    const effectiveHorizonUrl = resolveHorizonUrl(horizonUrl)
 
     const [bids, setBids] = useState<Offer[]>([])
     const [asks, setAsks] = useState<Offer[]>([])
@@ -65,8 +74,10 @@ export function useOfferBook(
                 limit: String(limit),
             })
 
-            const res = await fetch(`${horizonUrl}/order_book?${search.toString()}`)
-            if (!res.ok) throw new Error(`Horizon error ${res.status}`)
+            const res = await fetch(`${effectiveHorizonUrl}/order_book?${search.toString()}`)
+            if (!res.ok) {
+                throw Object.assign(new Error(`Horizon error ${res.status}`), { status: res.status })
+            }
             const data = await res.json()
 
             const mapOffer = (o: { price: string; amount: string; seller?: string }): Offer => ({
@@ -81,11 +92,11 @@ export function useOfferBook(
             setAsks((data.asks || []).map(mapOffer))
             setError(null)
         } catch (err) {
-            setError(err as Error)
+            setError(classifyHorizonError(err, { context: 'read', fallbackMessage: 'Failed to fetch order book' }))
         } finally {
             setLoading(false)
         }
-    }, [buying, selling, horizonUrl, limit])
+    }, [buying, selling, effectiveHorizonUrl, limit])
 
     const refresh = useCallback(async () => { await fetchOrderbook() }, [fetchOrderbook])
     const stopPolling = useCallback(() => {
@@ -96,12 +107,13 @@ export function useOfferBook(
     }, [])
 
     useEffect(() => {
+        if (paused) return
         fetchOrderbook()
         if (pollIntervalMs) {
             pollTimer.current = setInterval(fetchOrderbook, pollIntervalMs)
         }
         return () => stopPolling()
-    }, [fetchOrderbook, pollIntervalMs, stopPolling])
+    }, [fetchOrderbook, pollIntervalMs, paused, stopPolling])
 
     return { bids, asks, loading, refresh, stopPolling, error }
 }
