@@ -1608,9 +1608,9 @@ function SponsorTrustline() {
     // 2. Dual-signature flow: sponsor signs first
     const sponsorSignedXdr = signAsSponsor(unsignedXdr, sponsorKeypair);
 
-    // 3. Sponsored account co-signs, then submit
-    // (e.g. via wallet kit or signAsSponsored)
-    await submitSponsoredTransaction(sponsorSignedXdr);
+    // 3. The sponsored account co-signs (signAsSponsored or a wallet), then submit the dual-signed XDR
+    const dualSignedXdr = signAsSponsored(sponsorSignedXdr, sponsoredKeypair);
+    await submitSponsoredTransaction(dualSignedXdr);
   };
 
   return <button onClick={handleSponsor} disabled={loading}>{error?.message ?? 'Sponsor trustline'}</button>;
@@ -1676,6 +1676,8 @@ function OperationsList({ accountId }: { accountId: string }) {
   );
 }
 ```
+
+---
 
 ## Asset Issuer Hooks
 
