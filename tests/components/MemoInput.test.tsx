@@ -25,7 +25,7 @@ describe('MemoInput Component (#1466)', () => {
     expect(select).toBeInTheDocument();
     expect(select).toHaveValue('text');
 
-    const input = screen.getByLabelText(/memo/i);
+    const input = screen.getByLabelText('Memo (optional)');
     expect(input).toBeInTheDocument();
     expect(input).toHaveValue('Hello');
   });
@@ -62,7 +62,7 @@ describe('MemoInput Component (#1466)', () => {
       />
     );
 
-    const input = screen.getByLabelText(/memo/i);
+    const input = screen.getByLabelText('Memo (optional)');
     fireEvent.change(input, { target: { value: 'Stellar test' } });
 
     expect(handleValueChange).toHaveBeenCalledWith('Stellar test');
@@ -78,7 +78,7 @@ describe('MemoInput Component (#1466)', () => {
       />
     );
 
-    const error = screen.getByRole('paragraph', { hidden: true });
+    const error = document.querySelector('[aria-live="assertive"]') as HTMLElement;
     expect(error.textContent).toMatch(/maximum is 28/i);
   });
 
@@ -92,7 +92,7 @@ describe('MemoInput Component (#1466)', () => {
       />
     );
 
-    const input = screen.getByLabelText(/memo/i);
+    const input = screen.getByLabelText('Memo (optional)');
     expect(input).toBeDisabled();
   });
 
@@ -111,7 +111,7 @@ describe('MemoInput Component (#1466)', () => {
     const select = screen.getByLabelText(/memo type/i);
     expect(select).toBeDisabled();
 
-    const input = screen.getByLabelText(/memo/i);
+    const input = screen.getByLabelText('Memo (optional)');
     expect(input).toHaveAttribute('readonly');
 
     expect(

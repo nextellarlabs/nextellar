@@ -10,6 +10,7 @@ import { scaffold } from "../src/lib/scaffold.js";
 import { upgrade } from "../src/lib/upgrade.js";
 import { runDeploy, type BundleProgress } from "../src/lib/deploy.js";
 import { runClean } from "../src/lib/clean.js";
+import { runConfig, type ConfigAction } from "../src/lib/config-cmd.js";
 import {
   displaySuccess,
   NEXTELLAR_LOGO,
@@ -104,18 +105,17 @@ program
 // Status subcommand: nextellar status [--json]
 program
   .command("status")
-  .description(
-    "Show a scaffolded project's health score (deps, env vars, telemetry, git)",
-  )
+  .description("Show project health, installed features, and template drift")
   .option("--json", "output results as JSON for CI integration")
   .action(async (cmdOpts: { json?: boolean }) => {
     try {
       const { runStatus } = await import("../src/lib/status.js");
-      const exitCode = await runStatus({ json: !!cmdOpts.json });
-      await exitWithTelemetry(exitCode);
+      process.exitCode = await runStatus({ json: !!cmdOpts.json });
+      await flushTelemetry();
     } catch (err: any) {
       printError(`Failed to run status: ${err?.message || err}`);
-      await exitWithTelemetry(1);
+      process.exitCode = 1;
+      await flushTelemetry();
     }
   });
 
@@ -239,6 +239,55 @@ program
         }
       } catch (err: any) {
         printError(`Add failed: ${err?.message || err}`);
+        logVerboseError(err);
+        await exitWithTelemetry(1);
+      } finally {
+        await flushTelemetry();
+      }
+    },
+  );
+
+// Add-contract subcommand: nextellar add-contract <name> [--kind hello|counter] [--dry-run]
+program
+  .command("add-contract <name>")
+  .description(
+    "Scaffold a new Soroban contract, register it in the Cargo workspace, and generate bindings, hooks, and docs",
+  )
+  .option(
+    "-k, --kind <kind>",
+    "contract starter template (hello, counter)",
+    "hello",
+  )
+  .option(
+    "--dry-run",
+    "simulate contract addition without writing files",
+    false,
+  )
+  .option("--verbose", "print additional diagnostic output on failure")
+  .option("--debug", "alias for --verbose")
+  .action(
+    async (
+      name: string,
+      cmdOpts: {
+        kind?: string;
+        dryRun?: boolean;
+        verbose?: boolean;
+        debug?: boolean;
+      },
+    ) => {
+      setVerbose(!!(cmdOpts.verbose || cmdOpts.debug));
+      try {
+        const { runAddContract } = await import("../src/lib/add-contract.js");
+        const result = await runAddContract(name, {
+          template: cmdOpts.kind as "hello" | "counter" | undefined,
+          dryRun: !!cmdOpts.dryRun,
+        });
+        if (!result.success) {
+          printError(result.message ?? "Failed to add contract.");
+          await exitWithTelemetry(1);
+        }
+      } catch (err: any) {
+        printError(`Add contract failed: ${err?.message || err}`);
         logVerboseError(err);
         await exitWithTelemetry(1);
       } finally {
@@ -506,6 +555,51 @@ contractsCmd
   );
 
 program
+  .command("config <action> [key] [value]")
+  .description(
+    "Read or edit .nextellar/config.json (get <key>, set <key> <value>, list)",
+  )
+  .option("--json", "print machine-readable JSON", false)
+  .action(
+    async (
+      action: string,
+      key: string | undefined,
+      value: string | undefined,
+      opts: { json?: boolean },
+    ) => {
+      try {
+        if (!["get", "set", "list"].includes(action)) {
+          throw new Error(
+            `Unknown config action "${action}". Use get, set or list.`,
+          );
+        }
+        if (action !== "list" && !key) {
+          throw new Error(
+            `A key is required: nextellar config ${action} <key>`,
+          );
+        }
+        await runConfig({
+          cwd: process.cwd(),
+          action: action as ConfigAction,
+          key,
+          value,
+          json: opts.json,
+        });
+      } catch (err: any) {
+        if (opts.json) {
+          console.log(JSON.stringify({ error: err?.message || String(err) }));
+        } else {
+          console.error(`\n❌ Error: ${err?.message || err}`);
+        }
+        logVerboseError(err);
+        await exitWithTelemetry(1);
+      } finally {
+        await flushTelemetry();
+      }
+    },
+  );
+
+program
   .name("nextellar")
   .description("CLI to scaffold a Next.js + Stellar starter")
   .version(pkg.version, "-v, --version", "output the current version")
@@ -538,6 +632,16 @@ program
   .option(
     "-c, --with-contracts",
     "scaffold Soroban smart contracts alongside the frontend",
+    false,
+  )
+  .option(
+    "--with-devcontainer",
+    "add a Dev Container setup with a local Stellar network",
+    false,
+  )
+  .option(
+    "--with-pwa",
+    "add a PWA manifest, icons, offline shell and service worker",
     false,
   )
   .option("--force", "overwrite existing directory", false)
@@ -628,7 +732,10 @@ program.action(async (projectName, options) => {
     );
     console.log(`  ${pc.magenta("◆")} Template: ${pc.cyan(template)}`);
     console.log(
-      `  ${pc.magenta("◆")} Contracts: ${pc.cyan(withContracts ? "Yes" : "No")}\n`,
+      `  ${pc.magenta("◆")} Contracts: ${pc.cyan(withContracts ? "Yes" : "No")}`,
+    );
+    console.log(
+      `  ${pc.magenta("◆")} PWA:       ${pc.cyan(options.withPwa ? "Yes" : "No")}\n`,
     );
   }
 
@@ -722,6 +829,9 @@ program.action(async (projectName, options) => {
     console.log(`  Template:        ${pc.cyan(template)}`);
     console.log(`  Contracts:       ${pc.cyan(withContracts ? "Yes" : "No")}`);
     console.log(
+      `  PWA:             ${pc.cyan(options.withPwa ? "Yes" : "No")}`,
+    );
+    console.log(
       `  Wallets:         ${pc.cyan(finalWallets.length > 0 ? finalWallets.join(", ") : "none")}`,
     );
     if (finalHorizonUrl) {
@@ -768,6 +878,8 @@ program.action(async (projectName, options) => {
       useTs,
       template,
       withContracts,
+      withDevcontainer: options.withDevcontainer,
+      withPwa: options.withPwa,
       horizonUrl: finalHorizonUrl,
       sorobanUrl: finalSorobanUrl,
       wallets: finalWallets,
