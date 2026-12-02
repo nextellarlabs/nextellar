@@ -3,10 +3,11 @@
  */
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
-import FeeSelector from '../components/FeeSelector';
-import { I18nProvider } from '../contexts/I18nProvider';
+import { jest } from '@jest/globals';
 
-jest.mock('../hooks/useFeeEstimate', () => ({
+// Jest runs as native ESM here, so `jest.mock` is unavailable (and not hoisted):
+// register the mock first, then import the modules that depend on it.
+jest.unstable_mockModule('../hooks/useFeeEstimate', () => ({
   useFeeEstimate: () => ({
     loading: false,
     error: null,
@@ -14,9 +15,12 @@ jest.mock('../hooks/useFeeEstimate', () => ({
     presets: { low: '100', standard: '150', high: '300' },
     stroopsToXlm: (s: string) => (Number(s) / 10000000).toFixed(7),
     refresh: jest.fn(),
-    getFeeForPreset: (p: string) => p === 'low' ? '100' : p === 'standard' ? '150' : '300',
+    getFeeForPreset: (p: string) => (p === 'low' ? '100' : p === 'standard' ? '150' : '300'),
   }),
 }));
+
+const { default: FeeSelector } = await import('../components/FeeSelector');
+const { I18nProvider } = await import('../contexts/I18nProvider');
 
 describe('FeeSelector Component', () => {
   it('renders radiogroup with low, standard, and high preset options', () => {
