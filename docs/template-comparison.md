@@ -76,7 +76,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useFeeEstimate` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useHorizonStreaming` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useLiquidityPool` |  | yes |  |  | yes |  |  |  |  |  |  |
-| `useMultisigTransaction` |  | yes |  |  | yes |  | yes |  | yes |  |  |
+| `useMultisigTransaction` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
 | `useOfferBook` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `usePathPayment` |  | yes | yes |  | yes |  |  |  |  |  |  |
 | `usePrefersReducedMotion` |  | yes | yes |  | yes |  | yes |  | yes | yes |  |
