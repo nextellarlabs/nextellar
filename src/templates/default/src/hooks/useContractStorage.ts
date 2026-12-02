@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rpc, xdr, Address, scValToNative } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
 import { isValidContractId } from './useSorobanContract';
@@ -58,6 +58,11 @@ export function useContractStorage(opts: UseContractStorageOptions): UseContract
   const [entry, setEntry] = useState<ContractStorageEntry | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // Callers usually build the key inline (a new ScVal every render), so identify
+  // it by its XDR to keep `refresh` stable and avoid a refetch loop.
+  const keyXdr = key ? key.toXDR('base64') : null;
+  const keyRef = useRef(key);
+  keyRef.current = key;
   const server = useMemo(() => new rpc.Server(sorobanRpc), [sorobanRpc]);
 
   if (!isValidContractId(contractId)) {
@@ -71,7 +76,7 @@ export function useContractStorage(opts: UseContractStorageOptions): UseContract
       const contractAddress = new Address(contractId);
       const storageKey = durability === 'instance'
         ? xdr.ScVal.scvLedgerKeyContractInstance()
-        : key;
+        : keyRef.current;
       if (!storageKey) throw new Error('A ScVal key is required for persistent or temporary storage.');
       const durabilityXdr = durability === 'temporary'
         ? xdr.ContractDataDurability.temporary()
@@ -103,7 +108,7 @@ export function useContractStorage(opts: UseContractStorageOptions): UseContract
     } finally {
       setLoading(false);
     }
-  }, [contractId, durability, key, server]);
+  }, [contractId, durability, keyXdr, server]);
 
   useEffect(() => {
     if (enabled) void refresh();
