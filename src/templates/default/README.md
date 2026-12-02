@@ -14,6 +14,8 @@ This template includes pre-built Stellar blockchain integration:
 - **🌐 Network Switching**: Built-in testnet/mainnet network switching via `NetworkSwitcher`
 - **📡 Payment Operations**: `useStellarPayment` for sending payments
 - **🧹 Safe Account Merge**: `useAccountMerge` checks open offers, non-native balances, and sponsored entries before building an irreversible merge
+- **📋 Account Operations**: `useAccountOperations` for querying and filtering paginated account operations
+- **🛡️ Sponsored Reserves**: `useSponsoredReserves` for sponsoring base reserves with dual-signature flow
 - **📊 Transaction History**: `TransactionList` component powered by `useTransactionHistory` for fetching account transactions
 - **🤝 Trustlines**: `useTrustlines` for managing asset trustlines
 - **📈 Offer Book**: `useOfferBook` for querying DEX order books

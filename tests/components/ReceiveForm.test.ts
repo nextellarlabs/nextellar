@@ -204,8 +204,12 @@ describe("ReceiveForm Component Template", () => {
 
       const feature = getFeature("receive-form");
       expect(feature).toBeDefined();
-      expect(feature?.kind).toBe('component');
-      expect(feature?.files).toEqual(['lib/sep7.ts', 'lib/qr.ts', 'components/ReceiveForm.tsx']);
+      expect(feature?.kind).toBe("component");
+      expect(feature?.files).toEqual([
+        "lib/sep7.ts",
+        "lib/qr.ts",
+        "components/ReceiveForm.tsx",
+      ]);
       expect(feature?.dependsOn).toContain("wallet");
       expect(feature?.npmDependencies).not.toContain("qrcode");
     });

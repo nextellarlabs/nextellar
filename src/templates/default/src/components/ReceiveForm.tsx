@@ -33,14 +33,6 @@ const DownloadIcon = () => (
   </svg>
 );
 
-/**
- * QR image alt text (#1145). Deliberately omits the address: it is rendered as
- * text right below the QR, so including it here would double-announce it.
- */
-const QR_ALT_ADDRESS = 'Scannable QR code of the Stellar address shown below';
-const QR_ALT_PAYMENT_REQUEST =
-  'Scannable QR code of this payment request, for the Stellar address shown below';
-
 export interface ReceiveFormProps {
   /** Override the public key shown (e.g. to display a specific account). Defaults to the connected wallet. */
   address?: string;
@@ -197,7 +189,6 @@ export default function ReceiveForm({
                 ? `QR code for a SEP-7 payment request to ${address}`
                 : `QR code for Stellar address ${address}`
             }
-            alt={sep7Uri ? QR_ALT_PAYMENT_REQUEST : QR_ALT_ADDRESS}
             width={qrSize}
             height={qrSize}
             viewBox={`0 0 ${qr.dim} ${qr.dim}`}
