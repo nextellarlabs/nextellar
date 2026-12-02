@@ -40,7 +40,7 @@ await jest.unstable_mockModule("@stellar/stellar-sdk", () => ({
   xdr: {},
 }));
 
-const { useAccountData } = await import("@/hooks/default/useAccountData");
+const { useAccountData } = await import("../../src/templates/default/src/hooks/useAccountData");
 
 // Shape-valid (56 chars, "S" prefix) but not a real key — Keypair is mocked.
 const SECRET = "SENTINELTESTSECRET".padEnd(56, "X");
@@ -344,7 +344,8 @@ describe("useAccountData (default template)", () => {
       ["key", "Data value must be provided", undefined],
     ])(
       "rejects invalid key/value %j before contacting Horizon",
-      async (key, message, value = "valid") => {
+      async (key, message, ...rest) => {
+        const value = rest.length > 0 ? rest[0] : "valid";
         const { result } = renderHook(() => useAccountData(PUBLIC_KEY));
         await waitFor(() => expect(result.current.loading).toBe(false));
 

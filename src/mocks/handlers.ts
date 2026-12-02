@@ -5,7 +5,7 @@ import {
   createMockAccount,
   createMockOperationRecord,
   createPaginatedResponse,
-} from "./horizon-handlers.ts";
+} from "./horizon-handlers.js";
 
 const defaultRetval = xdr.ScVal.scvString("ok").toXDR("base64");
 

@@ -492,36 +492,17 @@ export function useAccountData(
     }
   }, [publicKey, isValidPublicKey, getNetworkPassphrase, validateDataKey]);
 
-  /**
-   * Submit a signed transaction XDR to the network
-   * 
-   * @param signedXdrBase64 - Base64-encoded signed transaction XDR
-   * @returns Promise resolving to transaction submission result
-   */
-  const submitSignedXDR = useCallback(async (
-    signedXdrBase64: string
+  /** Submits an already-signed Transaction and maps Horizon errors to a result. */
+  const submitTransaction = useCallback(async (
+    transaction: Transaction
   ): Promise<{ success: boolean; hash?: string; raw?: unknown; error?: string }> => {
     if (!serverRef.current) {
       throw new Error('Horizon server not initialized');
     }
 
-    const base64Regex = /^[A-Za-z0-9+/]*={0,2}$/;
-    if (
-      !signedXdrBase64 || 
-      typeof signedXdrBase64 !== 'string' || 
-      signedXdrBase64.length <= 50 || 
-      !base64Regex.test(signedXdrBase64)
-    ) {
-      throw new Error('Invalid signed transaction XDR. The wallet may have returned a corrupted response.');
-    }
-
     try {
-      // Parse the signed transaction
-      const transaction = new Transaction(signedXdrBase64, getNetworkPassphrase());
-      
-      // Submit to network
       const result = await serverRef.current.submitTransaction(transaction);
-      
+
       return {
         success: true,
         hash: result.hash,
@@ -550,7 +531,33 @@ export function useAccountData(
         raw: errorObj?.response?.data
       };
     }
-  }, [serverRef, getNetworkPassphrase]);
+  }, []);
+
+  /**
+   * Submit a signed transaction XDR to the network
+   * 
+   * @param signedXdrBase64 - Base64-encoded signed transaction XDR
+   * @returns Promise resolving to transaction submission result
+   */
+  const submitSignedXDR = useCallback(async (
+    signedXdrBase64: string
+  ): Promise<{ success: boolean; hash?: string; raw?: unknown; error?: string }> => {
+    if (!serverRef.current) {
+      throw new Error('Horizon server not initialized');
+    }
+
+    const base64Regex = /^[A-Za-z0-9+/]*={0,2}$/;
+    if (
+      !signedXdrBase64 || 
+      typeof signedXdrBase64 !== 'string' || 
+      signedXdrBase64.length <= 50 || 
+      !base64Regex.test(signedXdrBase64)
+    ) {
+      throw new Error('Invalid signed transaction XDR. The wallet may have returned a corrupted response.');
+    }
+
+    return submitTransaction(new Transaction(signedXdrBase64, getNetworkPassphrase()));
+  }, [submitTransaction, getNetworkPassphrase]);
 
   /**
    * **DEVELOPMENT-ONLY**: Sign and submit a set-data transaction using a secret key
@@ -571,10 +578,7 @@ export function useAccountData(
   ): Promise<{ success: boolean; hash?: string; raw?: unknown; error?: string }> => {
     // Validate secret key
     if (!secret || !isValidSecret(secret)) {
-      return {
-        success: false,
-        error: 'Invalid secret key format'
-      };
+      throw new Error('Invalid secret key format');
     }
 
     try {
@@ -595,7 +599,7 @@ export function useAccountData(
       transaction.sign(keypair);
       
       // Submit signed transaction
-      const result = await submitSignedXDR(transaction.toXDR());
+      const result = await submitTransaction(transaction);
       
       // Refresh data entries after successful submission
       if (result.success) {
@@ -610,7 +614,7 @@ export function useAccountData(
         error: err instanceof Error ? err.message : 'Sign and submit operation failed'
       };
     }
-  }, [publicKey, isValidSecret, buildSetDataXDR, submitSignedXDR, getNetworkPassphrase, refresh]);
+  }, [publicKey, isValidSecret, buildSetDataXDR, submitTransaction, getNetworkPassphrase, refresh]);
 
   /**
    * **DEVELOPMENT-ONLY**: Sign and submit a remove-data transaction using a secret key
@@ -629,10 +633,7 @@ export function useAccountData(
   ): Promise<{ success: boolean; hash?: string; raw?: unknown; error?: string }> => {
     // Validate secret key
     if (!secret || !isValidSecret(secret)) {
-      return {
-        success: false,
-        error: 'Invalid secret key format'
-      };
+      throw new Error('Invalid secret key format');
     }
 
     try {
@@ -653,7 +654,7 @@ export function useAccountData(
       transaction.sign(keypair);
       
       // Submit signed transaction
-      const result = await submitSignedXDR(transaction.toXDR());
+      const result = await submitTransaction(transaction);
       
       // Refresh data entries after successful submission
       if (result.success) {
@@ -668,7 +669,7 @@ export function useAccountData(
         error: err instanceof Error ? err.message : 'Sign and submit operation failed'
       };
     }
-  }, [publicKey, isValidSecret, buildRemoveDataXDR, submitSignedXDR, getNetworkPassphrase, refresh]);
+  }, [publicKey, isValidSecret, buildRemoveDataXDR, submitTransaction, getNetworkPassphrase, refresh]);
 
   // Effect to handle publicKey changes and initial load
   useEffect(() => {
