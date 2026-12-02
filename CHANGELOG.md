@@ -11,6 +11,9 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `useAccountMerge` hook in the default template builds account-merge XDRs only
+  after pre-flight checks for open offers, non-zero non-native balances, and
+  sponsored entries, and only when the caller passes `confirm: true`. (#1442)
 - `lib/xdr-summary.ts` decodes transactions (classic operations and invokeHostFunction) into readable summaries. (#1459)
 - `useStellarAccount` hook (signers, thresholds, flags, sponsorship) and the `account-details` add feature. (#1445)
 - `useAssetIssuerTools` hook (authorization flags, clawback, trustline flags) in the default template. (#1447)

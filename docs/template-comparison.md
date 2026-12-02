@@ -53,6 +53,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | Hook | contracts-template | default | defi | devcontainer-template | full | js-defi | js-full | js-minimal | js-template | minimal | pwa-template |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `useAccountEffects` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useAccountMerge` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useAccountOperations` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useAssetIssuerTools` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useBumpSequence` |  | yes |  |  | yes |  |  |  |  |  |  |
