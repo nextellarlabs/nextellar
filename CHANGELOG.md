@@ -11,6 +11,12 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `lib/xdr-summary.ts` decodes transactions (classic operations and invokeHostFunction) into readable summaries. (#1459)
+- `useStellarAccount` hook (signers, thresholds, flags, sponsorship) and the `account-details` add feature. (#1445)
+- `useAssetIssuerTools` hook (authorization flags, clawback, trustline flags) in the default template. (#1447)
+- `useSep12Kyc` hook (SEP-12 customer status and field/file submission) in the default template. (#1449)
+- `useBumpSequence` hook in the default template, with a wallet-signing flow. (#1443)
+- Repaired `ReceiveForm` and `SendForm` in the default template, which contained unresolved merge splices and did not compile.
 - `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
 - `nextellar add-contract <name>` scaffolds a Soroban contract with bindings and a hook (TypeScript projects). (#1482)
 - `TrustlineManager` component in the default template. (#1464)

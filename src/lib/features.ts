@@ -62,6 +62,13 @@ const FEATURES: Record<string, FeatureDef> = {
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
+  "account-details": {
+    id: "account-details",
+    description: "Account details: useStellarAccount hook",
+    files: ["hooks/useStellarAccount.ts"],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@stellar/stellar-sdk"],
+  },
   payments: {
     id: "payments",
     description: "Send payments: useStellarPayment hook",
@@ -97,11 +104,12 @@ const FEATURES: Record<string, FeatureDef> = {
   },
   contracts: {
     id: "contracts",
-    description: "Soroban contracts: useSorobanContract, useSorobanEvents",
+    description: "Soroban contracts: useSorobanContract, useSorobanEvents, useContractStorage",
     files: [
       "contexts/NetworkStatusContext.ts",
       "hooks/useSorobanContract.ts",
       "hooks/useSorobanEvents.ts",
+      "hooks/useContractStorage.ts",
     ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],

@@ -208,6 +208,7 @@ describe("doctor", () => {
           "soroban",
           "soroban-compat",
           "stellar-cli",
+          "stellar-toml",
           "wallet-adapter-sdks",
           "wasm32",
           "yarn",
