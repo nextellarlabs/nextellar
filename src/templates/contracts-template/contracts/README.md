@@ -106,3 +106,30 @@ Set the deployed token ID in `.env.local`:
 ```bash
 NEXT_PUBLIC_TOKEN_CONTRACT_ID=C...
 ```
+
+## Example: Escrow
+
+The `escrow` contract holds a token amount from a depositor until an arbiter or
+the depositor releases it to the beneficiary, the beneficiary refunds it, or the
+deadline passes (`timeout`). Calls: `initialize`, `deposit`, `release`,
+`refund`, `timeout`, `status`, `config`.
+
+```tsx
+import { useSorobanContract } from '@/hooks/useSorobanContract';
+import { CONTRACTS, EscrowClient } from '@/lib/contracts';
+
+const contract = useSorobanContract({
+  contractId: CONTRACTS.ESCROW,
+  network: 'TESTNET',
+});
+const client = new EscrowClient(contract);
+
+await client.deposit();
+const status = await client.status(); // 'Created' | 'Funded' | 'Released' | 'Refunded'
+```
+
+Set the deployed escrow ID in `.env.local`:
+
+```bash
+NEXT_PUBLIC_ESCROW_CONTRACT_ID=C...
+```

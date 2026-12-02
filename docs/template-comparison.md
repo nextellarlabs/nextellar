@@ -70,6 +70,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useSep6` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSorobanContract` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `useSorobanEvents` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
+| `useStellarAccount` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useStellarBalances` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `useStellarPayment` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `useStellarWallet` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |

@@ -2,7 +2,8 @@
 resolver = "2"
 members = [
     "hello_world",
-    "token"
+    "token",
+    "escrow"
 ]
 
 [profile.release]
