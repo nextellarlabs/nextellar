@@ -35,6 +35,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `NetworkMismatchBanner` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
 | `NetworkStatusIndicator` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `NetworkSwitcher` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
+| `OrderBookTable` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `ReceiveForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `SendForm` |  | yes | yes |  | yes | yes | yes |  | yes | yes |  |
 | `Sep24InteractiveFrame` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
