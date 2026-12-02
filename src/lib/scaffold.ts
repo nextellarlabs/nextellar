@@ -27,6 +27,7 @@ import {
   isCoveredByWorkspace,
   removeNestedLockfiles,
   resolveWorkspaceTarget,
+  wireWorkspaceContracts,
   type WorkspaceInfo,
 } from "./workspace.js";
 
@@ -38,6 +39,7 @@ export interface ScaffoldOptions {
   useTs: boolean;
   template?: string;
   withContracts?: boolean;
+  withDevcontainer?: boolean;
   /** Add a PWA manifest, icons, offline shell and service worker (#1496). */
   withPwa?: boolean;
   horizonUrl?: string;
@@ -87,6 +89,7 @@ export async function scaffold(
     useTs,
     template,
     withContracts: withContractsOption,
+    withDevcontainer,
     withPwa,
     horizonUrl,
     sorobanUrl,
@@ -233,7 +236,9 @@ export async function scaffold(
       `  ${pc.cyan("Wallets:")}    ${(wallets && wallets.length > 0 ? wallets : ["freighter", "albedo", "lobstr"]).join(", ")}`,
     );
     console.log(`  ${pc.cyan("Pkg manager:")} ${finalPackageManager}`);
-    console.log(`  ${pc.cyan("CI workflow:")}  ${withCi ? "GitHub Actions (lint, typecheck, test, build)" : "No"}`);
+    console.log(
+      `  ${pc.cyan("CI workflow:")}  ${withCi ? "GitHub Actions (lint, typecheck, test, build)" : "No"}`,
+    );
     if (workspaceInfo && workspaceTarget) {
       console.log(`  ${pc.cyan("Workspace:")}  ${workspaceInfo.root}`);
       console.log(
@@ -287,6 +292,17 @@ export async function scaffold(
         const contractFiles = await walkDir(contractsDir, "");
         for (const f of contractFiles) {
           console.log(`    ${pc.yellow("+")} ${f}`);
+        }
+      }
+    }
+
+    if (withDevcontainer) {
+      const devcontainerDir = path.join(templateRoot, "devcontainer-template");
+      if (await fs.pathExists(devcontainerDir)) {
+        console.log(`    ${pc.blue("+")} ${pc.dim("(devcontainer overlay)")}`);
+        const devcontainerFiles = await walkDir(devcontainerDir, "");
+        for (const f of devcontainerFiles) {
+          console.log(`    ${pc.blue("+")} ${f}`);
         }
       }
     }
@@ -389,6 +405,19 @@ export async function scaffold(
         preserveTimestamps: true,
       });
     }
+
+    if (withDevcontainer) {
+      const devcontainerDir = path.join(templateRoot, "devcontainer-template");
+      if (!(await fs.pathExists(devcontainerDir))) {
+        throw new Error(
+          `Devcontainer template is missing from ${templateRoot}.`,
+        );
+      }
+      await fs.copy(devcontainerDir, targetDir, {
+        preserveTimestamps: true,
+      });
+    }
+
     filesScaffolded = true;
 
     // A workspace package must not carry its own lockfile: the root
@@ -416,6 +445,10 @@ export async function scaffold(
         pkgJson.scripts["contracts:build"] =
           "cd contracts && stellar contract build";
         pkgJson.scripts["contracts:test"] = "cd contracts && cargo test";
+        pkgJson.scripts["contracts:bindings"] =
+          "cd contracts && stellar contract bindings typescript --wasm target/wasm32-unknown-unknown/release/*.wasm --output-dir ../src/lib/bindings --overwrite";
+        pkgJson.scripts["generate:bindings"] =
+          "cd contracts && stellar contract bindings typescript --wasm target/wasm32-unknown-unknown/release/*.wasm --output-dir ../src/lib/bindings --overwrite";
         await fs.writeJson(pkgJsonPath, pkgJson, { spaces: 2 });
       }
 
@@ -524,6 +557,12 @@ export async function scaffold(
       if (registered) {
         console.log(
           `✔️  Added "${workspaceTarget.relativeDir}" to ${workspaceInfo.configSource} workspaces.`,
+        );
+      }
+      if (withContracts) {
+        await wireWorkspaceContracts(workspaceInfo);
+        console.log(
+          `✔️  Wired contracts:build and generate:bindings across workspace packages.`,
         );
       }
     }

@@ -11,6 +11,27 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `lib/xdr-summary.ts` decodes transactions (classic operations and invokeHostFunction) into readable summaries. (#1459)
+- `useStellarAccount` hook (signers, thresholds, flags, sponsorship) and the `account-details` add feature. (#1445)
+- `useAssetIssuerTools` hook (authorization flags, clawback, trustline flags) in the default template. (#1447)
+- `useSep12Kyc` hook (SEP-12 customer status and field/file submission) in the default template. (#1449)
+- `useBumpSequence` hook in the default template, with a wallet-signing flow. (#1443)
+- Repaired `ReceiveForm` and `SendForm` in the default template, which contained unresolved merge splices and did not compile.
+- `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
+- `nextellar add-contract <name>` scaffolds a Soroban contract with bindings and a hook (TypeScript projects). (#1482)
+- `TrustlineManager` component in the default template. (#1464)
+- `useAccountEffects` hook in the default template, with effects streaming. (#1456)
+- `useCreateClaimableBalance` hook in the default template. (#1438)
+- Network status indicator for Horizon/Soroban RPC that pauses polling hooks while a backend is down. (#1502)
+- Localized `AssetPicker` component in the default template. (#1463)
+- Localized transaction toasts (`ToastProvider`, `useToast`) in the default template. (#1475)
+- `lib/horizon-errors.ts` in the default template classifies Horizon failures
+  into a typed `HorizonError`, used by the Horizon hooks and copied by
+  `nextellar add`. Rate limits now report their own message. (#1501)
+- `--with-devcontainer` adds a Dev Container (Node, Rust, Stellar CLI) with a
+  local Stellar network via Docker Compose. The Dev Container and
+  `docker-compose.local-stellar.yml` files that the default and minimal templates
+  previously always shipped are now only added with this flag. (#1495)
 - `--with-pwa` scaffolds an installable PWA on top of any starter: a web app
   manifest with 192/512/maskable PNG icons, an offline shell, and a service
   worker whose caching gate never stores signed transactions, authorized or

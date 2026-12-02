@@ -1,7 +1,9 @@
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
 import { CONTRACTS } from "../src/templates/contracts-template/src/lib/contracts/index";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "../src/templates/contracts-template");
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
 

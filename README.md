@@ -19,8 +19,8 @@ Nextellar is a one-step CLI toolkit that bootstraps a production-ready Next.js +
 - **Built-in Stellar support**
   - Horizon & Soroban endpoints configured
   - Wallet-adapter plugin system (Freighter, Albedo, Lobstr, XBull, and more)
-- **React Hooks** (8 shipped)
-  - `useStellarWallet()`, `useStellarBalances()`, `useStellarPayment()`, `useTransactionHistory()`, `useTrustlines()`, `useOfferBook()`, `useSorobanContract()`, `useSorobanEvents()`
+- **React Hooks** (9 shipped)
+  - `useStellarWallet()`, `useStellarBalances()`, `useStellarAccount()`, `useStellarPayment()`, `useTransactionHistory()`, `useTrustlines()`, `useOfferBook()`, `useSorobanContract()`, `useSorobanEvents()`
 - **UI Components** (2 shipped)
   - `<WalletConnectButton>`, `<NetworkSwitcher>`
   - Additional components (`BalanceDisplay`, `SendForm`, `TransactionList`, and more) are installable via `nextellar add <feature>` — see the [Roadmap](#roadmap) for planned components not yet available
@@ -85,6 +85,7 @@ Options:
   --skip-install                  skip dependency installation after scaffolding
   --package-manager <manager>    choose package manager (npm, yarn, pnpm, bun)
   -c, --with-contracts            scaffold Soroban smart contracts alongside the frontend
+  --with-devcontainer            add a Dev Container setup with a local Stellar network
   --with-pwa                      add a PWA manifest, icons, offline shell and service worker
   --force                         overwrite existing directory
   --workspace                     scaffold into the nearest npm/yarn/pnpm/bun workspace (monorepo) root
@@ -103,12 +104,19 @@ Options:
 | `nextellar add [feature]` | Add a Stellar feature to an existing project (`--list` to see all, `--force` to overwrite, `--skip-install`, `--package-manager`) |
 | `nextellar templates [name]` | Preview each template's file tree and description without scaffolding (name to preview just one, `--json` for machine-readable output) |
 | `nextellar doctor` | Run environment diagnostics (`--json` for CI, `--fix` to auto-remediate safe issues) |
-| `nextellar status` | Show a scaffolded project's health score: outdated deps, missing env vars, telemetry status, git init (`--json` for CI) |
+| `nextellar status` | Show project health, template, language, detected features, and template drift (`--json` for CI) |
 | `nextellar upgrade` | Upgrade an existing project to the latest template (`--dry-run` to preview, `--check` for a changelog preview, `--diff` for a full file-by-file diff without applying anything, `--yes` to skip prompts) |
 | `nextellar deploy` | Validate and prepare a deployment bundle for Nextellar Cloud (`--dry-run` to preview) |
 | `nextellar clean` | Remove `.nextellar/` build artifacts |
 | `nextellar config get\|set\|list` | Read or edit `.nextellar/config.json` by dotted key; `--json` for scripting |
 | `nextellar telemetry <status\|enable\|disable>` | Manage anonymous telemetry settings |
+
+`nextellar status` detects registered features from their local source files and
+compares the starter's `src/` files with the version bundled with your installed
+CLI. It reports modified or missing starter files and ignores new project files.
+The `--json` output includes a `usage` object. Its `drift` field is `null` if
+the starter or language cannot be resolved. The usage summary runs offline
+and does not affect the health score or exit code.
 
 ---
 
@@ -130,8 +138,15 @@ npx nextellar my-app --template minimal       # minimal starter
 npx nextellar my-app --template minimal -j    # minimal starter, JavaScript
 npx nextellar my-app --template defi -j       # DeFi starter, JavaScript
 npx nextellar my-app --template full          # default + defi demo + contracts overlay
+npx nextellar my-app --with-devcontainer      # Node, Rust, Stellar CLI, and local Stellar network
 npx nextellar my-app --with-pwa               # installable PWA (manifest, icons, service worker)
 ```
+
+The optional `--with-devcontainer` flag adds a `.devcontainer` configuration and
+Docker Compose setup for a local Stellar network. Opening the project in VS Code
+Dev Containers installs npm dependencies and the Stellar CLI after the container
+is created. The app container includes Node and Rust; the local network exposes
+Horizon on port `8000` and Soroban RPC on port `8001`.
 
 An unrecognised name fails before anything is written, and the error lists
 every valid option:
@@ -237,7 +252,10 @@ Adding an app to an existing monorepo (npm/yarn/pnpm workspaces, Turborepo):
 Anchor discovery & KYC fields (SEP-1 / SEP-6 / SEP-9 / SEP-38):  
 🔗 [docs/anchor-discovery-and-kyc.md](docs/anchor-discovery-and-kyc.md)
 
-Web authentication & payment request URIs (SEP-7 / SEP-45):  
+Issuing assets — the stellar.toml template, its CORS headers, and doctor validation:  
+🔗 [docs/stellar-toml.md](docs/stellar-toml.md)
+
+Web authentication & payment request URIs (SEP-7 / SEP-10 server route / SEP-45):  
 🔗 [docs/web-auth-and-payments.md](docs/web-auth-and-payments.md)
 
 Doctor diagnostic & troubleshooting guide:  
@@ -260,6 +278,9 @@ Cookbook: deploying and upgrading a Soroban contract end-to-end:
 
 Cookbook: depositing into and withdrawing from liquidity pools:  
 🔗 [docs/cookbook/liquidity-pools.md](docs/cookbook/liquidity-pools.md)
+
+Cookbook index & path payments (`usePathPayment` strict-send/receive + slippage):  
+🔗 [docs/cookbook/README.md](docs/cookbook/README.md) · [docs/cookbook/usePathPayment.md](docs/cookbook/usePathPayment.md)
 
 ---
 
