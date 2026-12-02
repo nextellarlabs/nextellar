@@ -124,14 +124,16 @@ Client                              Anchor
 4. **Sign the challenge** via a wallet adapter (never a raw secret key in production):
 
    ```typescript
-   import { useSepXdrSigner } from '@/hooks/useSepXdrSigner';
+   import { signTransaction } from '@/lib/stellar-wallet-kit';
 
-   const { signXdr } = useSepXdrSigner({ networkPassphrase: network_passphrase });
-   const signedXdr = await signXdr(transaction);
+   const signedXdr = await signTransaction({
+     unsignedTransaction: transaction,
+     address: publicKey,
+   });
    ```
 
-   `useSepXdrSigner` delegates to Freighter. For other wallets, call your
-   wallet kit's `signTransaction` equivalent.
+   `signTransaction` signs with whichever wallet the user connected through
+   the wallet kit.
 
 5. **Submit the signed challenge** for a JWT:
 
@@ -150,8 +152,8 @@ Client                              Anchor
 
 - **Sign through a wallet adapter, not a raw keypair.** A raw `Keypair`
   (from `Keypair.fromSecret(...)`) loads the private key into application
-  memory and must never appear in production code. Use `useSepXdrSigner` or
-  an equivalent wallet-kit method so the secret stays in the extension.
+  memory and must never appear in production code. Use `signTransaction` from
+  `stellar-wallet-kit` or an equivalent wallet-kit method so the secret stays in the extension.
 - **Verify the network passphrase.** A challenge for `Test SDF Network ; September 2015`
   must not be signed on `Public Global Stellar Network ; September 2015` and
   vice versa. Reject any mismatch before calling `signXdr`.
@@ -184,6 +186,9 @@ When a SEP-6 deposit or withdrawal returns `kind: 'customer_info_needed'`,
 the anchor is telling you which SEP-9 fields it needs before it will continue.
 You collect those fields from the user and submit them to the anchor's
 `KYC_SERVER` via `PUT /customer`.
+
+The default template ships `useSep12Kyc`, which wraps the `GET /customer`
+status check and the `PUT /customer` submission described below.
 
 ### Discovery
 
