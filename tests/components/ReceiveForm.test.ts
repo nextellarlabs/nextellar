@@ -212,10 +212,6 @@ describe("ReceiveForm Component Template", () => {
       ]);
       expect(feature?.dependsOn).toContain("wallet");
       expect(feature?.npmDependencies).not.toContain("qrcode");
-      expect(feature?.kind).toBe("component");
-      expect(feature?.files).toEqual(["components/ReceiveForm.tsx"]);
-      expect(feature?.dependsOn).toContain("wallet");
-      expect(feature?.npmDependencies).toContain("qrcode");
     });
 
     it("includes receive-form in the components umbrella", async () => {

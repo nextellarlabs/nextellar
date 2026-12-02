@@ -11,6 +11,55 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `AddressInput` component (`src/templates/default/src/components/AddressInput.tsx`) in the `default` template with `@stellar/stellar-sdk` `StrKey` checksum validation for `G...` classic accounts, `M...` muxed accounts, and `C...` Soroban contracts, copy/paste/clear controls, `I18nProvider` localization, Storybook stories, and unit/accessibility tests. (#1467)
+- `SignerManager` component (`src/templates/default/src/components/SignerManager.tsx`) and `useStellarAccount` hook (`src/templates/default/src/hooks/useStellarAccount.ts`) in the `default` template for inspecting signers/thresholds, detecting account lockout risks before building `Operation.setOptions` transactions, `I18nProvider` localization, Storybook stories, and unit/accessibility tests. (#1465)
+- Default template: a same-origin `/api/horizon/[...path]` proxy forwards an
+  allowlisted set of read-only Horizon paths with the provider API key injected
+  server-side, short-lived GET caching, and rate-limit header passthrough.
+  Client hooks opt in with `NEXT_PUBLIC_HORIZON_PROXY=true`, keeping hosted
+  Horizon keys out of `NEXT_PUBLIC_*` variables. See `docs/horizon-proxy.md`.
+  (#1461)
+- `useSep10Auth` hook in the default template (feature `sep10-auth`): fetches
+  the SEP-10 challenge from the anchor's `WEB_AUTH_ENDPOINT`, verifies it
+  before signing, signs it with the connected wallet and returns the JWT,
+  cached until it expires, with `logout`. The protocol steps are exported from
+  `lib/sep10.ts`. (#1448)
+- `useAccountMerge` hook in the default template builds account-merge XDRs only
+  after pre-flight checks for open offers, non-zero non-native balances, and
+  sponsored entries, and only when the caller passes `confirm: true`. (#1442)
+- `lib/xdr-summary.ts` decodes transactions (classic operations and invokeHostFunction) into readable summaries. (#1459)
+- `useStellarAccount` hook (signers, thresholds, flags, sponsorship) and the `account-details` add feature. (#1445)
+- `useAssetIssuerTools` hook (authorization flags, clawback, trustline flags) in the default template. (#1447)
+- `useSep12Kyc` hook (SEP-12 customer status and field/file submission) in the default template. (#1449)
+- `useBumpSequence` hook in the default template, with a wallet-signing flow. (#1443)
+- Repaired `ReceiveForm` and `SendForm` in the default template, which contained unresolved merge splices and did not compile.
+- `ContractEventFeed` component: virtualized, filterable Soroban events. (#1472)
+- `nextellar add-contract <name>` scaffolds a Soroban contract with bindings and a hook (TypeScript projects). (#1482)
+- `TrustlineManager` component in the default template. (#1464)
+- `useAccountEffects` hook in the default template, with effects streaming. (#1456)
+- `useCreateClaimableBalance` hook in the default template. (#1438)
+- Network status indicator for Horizon/Soroban RPC that pauses polling hooks while a backend is down. (#1502)
+- Localized `AssetPicker` component in the default template. (#1463)
+- Localized transaction toasts (`ToastProvider`, `useToast`) in the default template. (#1475)
+- `lib/horizon-errors.ts` in the default template classifies Horizon failures
+  into a typed `HorizonError`, used by the Horizon hooks and copied by
+  `nextellar add`. Rate limits now report their own message. (#1501)
+- `--with-devcontainer` adds a Dev Container (Node, Rust, Stellar CLI) with a
+  local Stellar network via Docker Compose. The Dev Container and
+  `docker-compose.local-stellar.yml` files that the default and minimal templates
+  previously always shipped are now only added with this flag. (#1495)
+- `--with-pwa` scaffolds an installable PWA on top of any starter: a web app
+  manifest with 192/512/maskable PNG icons, an offline shell, and a service
+  worker whose caching gate never stores signed transactions, authorized or
+  API responses, cross-origin Horizon/Soroban traffic, or `private`/`no-store`
+  responses. CI builds the option and runs Lighthouse plus the PWA
+  installability checks. (#1496)
+- `contracts/token` in the contracts template: a SEP-41 fungible token with
+  admin-only `mint`, expiring allowances, and `burn`/`burn_from`, plus Rust
+  unit tests covering transfer, approve, burn and auth failures. The generated
+  `TokenClient` bindings are wired into `CONTRACTS.TOKEN`, and the bindings
+  generator no longer emits invalid argument interfaces for zero-argument
+  functions. (#1498)
 - SEP-7 helpers in the default template now throw a typed `Sep7Error` with a
   stable `code` (`INVALID_INPUT`, `INVALID_URI`, `UNSUPPORTED_OPERATION`,
   `MISSING_DESTINATION`, `INVALID_ASSET`, `INVALID_MEMO_TYPE`, `MSG_TOO_LONG`)
@@ -29,3 +78,9 @@ Pull requests that change files under `src/templates/` must add an entry under
 - Repaired a malformed `src/templates/default/package.json` (missing comma and
   duplicate `lucide-react` key) that made the default template's package
   metadata unreadable.
+
+### Fixed
+
+- The default template's `package.json` was invalid JSON (a duplicated
+  `lucide-react` entry missing its comma), which broke installs of scaffolded
+  apps and module resolution for the default-template hook tests. (#1448)

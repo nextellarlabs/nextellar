@@ -19,6 +19,21 @@ export interface FeatureDef {
   kind?: FeatureKind;
 }
 
+/** Imported by the default template's Horizon hooks. */
+/** Files hooks import that do not themselves identify a feature. */
+export const SUPPORT_FILES = [
+  "lib/horizon-errors.ts",
+  "lib/stellarResultCodes.ts",
+  "lib/horizonProxy.ts",
+  "contexts/NetworkStatusContext.ts",
+];
+
+export const HORIZON_ERROR_LIBS = [
+  "lib/horizon-errors.ts",
+  "lib/stellarResultCodes.ts",
+  "lib/horizonProxy.ts",
+];
+
 const FEATURES: Record<string, FeatureDef> = {
   wallet: {
     id: "wallet",
@@ -30,6 +45,7 @@ const FEATURES: Record<string, FeatureDef> = {
       "lib/stellar-wallet-kit.ts",
       "hooks/useStellarWallet.ts",
       "lib/memo.ts",
+      ...HORIZON_ERROR_LIBS,
     ],
     dependsOn: [],
     npmDependencies: [
@@ -40,42 +56,63 @@ const FEATURES: Record<string, FeatureDef> = {
   balances: {
     id: "balances",
     description: "Account balances: useStellarBalances hook",
-    files: ["hooks/useStellarBalances.ts"],
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useStellarBalances.ts",
+      ...HORIZON_ERROR_LIBS,
+    ],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@stellar/stellar-sdk"],
+  },
+  "account-details": {
+    id: "account-details",
+    description: "Account details: useStellarAccount hook",
+    files: ["hooks/useStellarAccount.ts"],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   payments: {
     id: "payments",
     description: "Send payments: useStellarPayment hook",
-    files: ["hooks/useStellarPayment.ts"],
+    files: ["hooks/useStellarPayment.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   history: {
     id: "history",
     description: "Transaction history: useTransactionHistory hook",
-    files: ["hooks/useTransactionHistory.ts"],
+    files: ["hooks/useTransactionHistory.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: [],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   trustlines: {
     id: "trustlines",
     description: "Trust lines: useTrustlines hook",
-    files: ["hooks/useTrustlines.ts"],
+    files: ["hooks/useTrustlines.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   defi: {
     id: "defi",
     description: "DEX / order book: useOfferBook and useTrustlines",
-    files: ["hooks/useOfferBook.ts", "hooks/useTrustlines.ts"],
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useOfferBook.ts",
+      "hooks/useTrustlines.ts",
+      ...HORIZON_ERROR_LIBS,
+    ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   contracts: {
     id: "contracts",
-    description: "Soroban contracts: useSorobanContract, useSorobanEvents",
-    files: ["hooks/useSorobanContract.ts", "hooks/useSorobanEvents.ts"],
+    description: "Soroban contracts: useSorobanContract, useSorobanEvents, useContractStorage",
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useSorobanContract.ts",
+      "hooks/useSorobanEvents.ts",
+      "hooks/useContractStorage.ts",
+    ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
@@ -203,6 +240,17 @@ const FEATURES: Record<string, FeatureDef> = {
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
     kind: "component",
+  },
+  "sep10-auth": {
+    id: "sep10-auth",
+    description:
+      "SEP-10 web authentication: useSep10Auth hook (challenge, verification, wallet signing, cached JWT)",
+    // The hook imports lib/sep10.ts (protocol steps) and lib/storage.ts (JWT
+    // cache). The wallet feature doesn't list storage.ts, so it ships here too.
+    files: ["hooks/useSep10Auth.ts", "lib/sep10.ts", "lib/storage.ts"],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@stellar/stellar-sdk"],
+    kind: "hook",
   },
   "contract-call": {
     id: "contract-call",
