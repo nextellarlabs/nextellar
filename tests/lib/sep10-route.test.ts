@@ -4,7 +4,7 @@ import {
   Keypair,
   Networks,
   Transaction,
-  Utils,
+  WebAuth,
 } from "@stellar/stellar-sdk";
 import {
   GET,
@@ -139,7 +139,7 @@ describe("SEP-10 route (/api/sep10)", () => {
       };
       expect(data.network_passphrase).toBe(Networks.TESTNET);
 
-      const parsed = Utils.readChallengeTx(
+      const parsed = WebAuth.readChallengeTx(
         data.transaction,
         serverKp.publicKey(),
         Networks.TESTNET,
@@ -166,7 +166,7 @@ describe("SEP-10 route (/api/sep10)", () => {
       );
       expect(missing.status).toBe(400);
 
-      const challenge = Utils.buildChallengeTx(
+      const challenge = WebAuth.buildChallengeTx(
         serverKp,
         clientKp.publicKey(),
         HOME_DOMAIN,
@@ -190,7 +190,7 @@ describe("SEP-10 route (/api/sep10)", () => {
     });
 
     it("verifies a signed challenge for an unfunded account and issues an HS256 JWT", async () => {
-      const challenge = Utils.buildChallengeTx(
+      const challenge = WebAuth.buildChallengeTx(
         serverKp,
         clientKp.publicKey(),
         HOME_DOMAIN,
@@ -234,7 +234,7 @@ describe("SEP-10 route (/api/sep10)", () => {
     });
 
     it("verifies a signed challenge for a funded account via form-urlencoded body", async () => {
-      const challenge = Utils.buildChallengeTx(
+      const challenge = WebAuth.buildChallengeTx(
         serverKp,
         clientKp.publicKey(),
         HOME_DOMAIN,
@@ -265,7 +265,7 @@ describe("SEP-10 route (/api/sep10)", () => {
     });
 
     it("returns 502 when Horizon fails with a non-404 error", async () => {
-      const challenge = Utils.buildChallengeTx(
+      const challenge = WebAuth.buildChallengeTx(
         serverKp,
         clientKp.publicKey(),
         HOME_DOMAIN,

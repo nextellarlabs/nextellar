@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { Horizon, Keypair, Networks, StrKey, Utils } from "@stellar/stellar-sdk";
+import { Horizon, Keypair, Networks, StrKey, WebAuth } from "@stellar/stellar-sdk";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -174,7 +174,7 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  const transaction = Utils.buildChallengeTx(
+  const transaction = WebAuth.buildChallengeTx(
     config.serverKeypair,
     account,
     config.homeDomain,
@@ -237,9 +237,9 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  let parsed: ReturnType<typeof Utils.readChallengeTx>;
+  let parsed: ReturnType<typeof WebAuth.readChallengeTx>;
   try {
-    parsed = Utils.readChallengeTx(
+    parsed = WebAuth.readChallengeTx(
       transaction,
       config.serverKeypair.publicKey(),
       config.networkPassphrase,
@@ -272,7 +272,7 @@ export async function POST(request: Request): Promise<Response> {
         1,
         accountRecord.thresholds.med_threshold,
       );
-      Utils.verifyChallengeTxThreshold(
+      WebAuth.verifyChallengeTxThreshold(
         transaction,
         config.serverKeypair.publicKey(),
         config.networkPassphrase,
@@ -282,7 +282,7 @@ export async function POST(request: Request): Promise<Response> {
         config.webAuthDomain,
       );
     } else {
-      Utils.verifyChallengeTxSigners(
+      WebAuth.verifyChallengeTxSigners(
         transaction,
         config.serverKeypair.publicKey(),
         config.networkPassphrase,
