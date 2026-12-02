@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `lib/xdr-summary.ts` decodes transactions (classic operations and invokeHostFunction) into readable summaries. (#1459)
 - `useStellarAccount` hook (signers, thresholds, flags, sponsorship) and the `account-details` add feature. (#1445)
 - `useAssetIssuerTools` hook (authorization flags, clawback, trustline flags) in the default template. (#1447)
 - `useSep12Kyc` hook (SEP-12 customer status and field/file submission) in the default template. (#1449)

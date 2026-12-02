@@ -58,6 +58,14 @@ if their major versions differ. The failing entry carries the remediation in
 explanatory `detail` when there is nothing to compare (no `contracts/`
 directory, no `soroban-sdk` dependency, CLI missing, or an unparseable version).
 
+## Project checks
+
+Most checks probe the toolchain or the network. The `stellar-toml` check
+reads the project in the current directory instead: when
+`public/.well-known/stellar.toml` exists it fails (optional — never a
+required failure) while any `REPLACE_WITH_...` placeholder from the
+scaffolded template is still unfilled, and passes as not-applicable when
+the file is absent. See [stellar.toml](./stellar-toml.md).
 ## Example output
 
 ```json

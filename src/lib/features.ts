@@ -104,11 +104,12 @@ const FEATURES: Record<string, FeatureDef> = {
   },
   contracts: {
     id: "contracts",
-    description: "Soroban contracts: useSorobanContract, useSorobanEvents",
+    description: "Soroban contracts: useSorobanContract, useSorobanEvents, useContractStorage",
     files: [
       "contexts/NetworkStatusContext.ts",
       "hooks/useSorobanContract.ts",
       "hooks/useSorobanEvents.ts",
+      "hooks/useContractStorage.ts",
     ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
