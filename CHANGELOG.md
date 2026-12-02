@@ -11,6 +11,16 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `full` template now ships the wallet and account components
+  (`WalletConnectButton`, `AccountSwitcher`, `NetworkSwitcher`,
+  `NetworkMismatchBanner`), the UI utilities (`CopyButton`, `EmptyState`,
+  `ErrorBoundary`, `LoadingBoundary`, `Skeleton`/`SkeletonList`,
+  `ThemeToggle`) and the Soroban hooks (`useSorobanEvents`,
+  `useContractDeploy`, `useContractUpgrade`, `useContractEventHistory`), with
+  a parity test that keeps them identical to `default`. (#1199, #1201, #1204)
+- Scaffold matrix job that scaffolds into a directory path longer than 260
+  characters on `windows-latest` and checks placeholder replacement and
+  `.gitignore` handling with `scripts/verify-scaffold-output.mjs`. (#1492)
 - `AddressInput` component (`src/templates/default/src/components/AddressInput.tsx`) in the `default` template with `@stellar/stellar-sdk` `StrKey` checksum validation for `G...` classic accounts, `M...` muxed accounts, and `C...` Soroban contracts, copy/paste/clear controls, `I18nProvider` localization, Storybook stories, and unit/accessibility tests. (#1467)
 - `SignerManager` component (`src/templates/default/src/components/SignerManager.tsx`) and `useStellarAccount` hook (`src/templates/default/src/hooks/useStellarAccount.ts`) in the `default` template for inspecting signers/thresholds, detecting account lockout risks before building `Operation.setOptions` transactions, `I18nProvider` localization, Storybook stories, and unit/accessibility tests. (#1465)
 - Default template: a same-origin `/api/horizon/[...path]` proxy forwards an
@@ -67,6 +77,14 @@ Pull requests that change files under `src/templates/` must add an entry under
   unchanged, so existing `catch` blocks keep working. (#1512)
 - CI check that fails pull requests changing `src/templates/**` without a
   changelog entry, with a `skip-changelog` opt-out label. (#1519)
+
+### Fixed
+
+- `default` template `package.json` had a missing comma and a duplicate
+  `lucide-react` entry, so scaffolded apps could not install and Jest could not
+  resolve any file under the template.
+- `src/mocks/wallet-contexts-mock.ts` declared `isUnsignedFeeBumpResult` twice,
+  which stopped every test importing the mock from parsing.
 - `nextellar upgrade --interactive` (`-i`) reviews each drifted template file
   individually with a diff preview and an `apply` / `skip` / `quit` prompt.
   Skip decisions are persisted in `.nextellar/upgrade-state.json` keyed by the
