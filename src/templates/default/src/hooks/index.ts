@@ -20,6 +20,14 @@ export { useSep24Interactive } from "./useSep24Interactive";
 export { useSep30Recovery } from "./useSep30Recovery";
 export { useSep38Quote } from "./useSep38Quote";
 export { useSep6 } from "./useSep6";
+export { useSep41Token, parseSep41Amount, formatSep41Amount } from "./useSep41Token";
+export type {
+  Sep41TokenAmount,
+  Sep41TokenReturn,
+  Sep41TransferParams,
+  Sep41ApproveParams,
+  Sep41TransferFromParams,
+} from "./useSep41Token";
 export { useSorobanContract } from "./useSorobanContract";
 export { useSorobanEvents } from "./useSorobanEvents";
 export { useStellarBalances } from "./useStellarBalances";
