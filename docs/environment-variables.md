@@ -51,3 +51,4 @@ These variables configure the Nextellar CLI tool behavior and telemetry during p
 | `NEXTELLAR_NO_UPDATE_NOTIFIER` | `0` | Suppresses only the "a new version of nextellar is available" notice, without affecting telemetry collection. Accepts the same truthy spellings as `NEXTELLAR_TELEMETRY_DISABLED` (`1`, `true`, `yes`, `on`, case-insensitive). |
 | `NEXTELLAR_VERBOSE_LOGS` | `0` | Set to `1` to enable detailed debug logging during contract code binding generation. |
 | `NEXTELLAR_TEMPLATE_CACHE_DIR` | `~/.nextellar/cache` | Local directory path where project templates are cached. |
+| `NEXTELLAR_HOME_OVERRIDE` | unset (uses the OS home directory) | Overrides the directory Nextellar treats as "home" for CLI state — the telemetry config (`<home>/.nextellar/config.json`) and the update-check cache (`<home>/.nextellar/update-check.json`). Primarily used by tests and sandboxed CI so they never read or write the real home directory. |

@@ -1,10 +1,15 @@
-import os from "os";
 import path from "path";
 import fs from "fs-extra";
 import crypto from "crypto";
+import { getNextellarHomeStateDir } from "./nextellar-home.js";
 
-const NEXTELLAR_DIR = path.join(os.homedir(), ".nextellar");
-const CONFIG_PATH = path.join(NEXTELLAR_DIR, "config.json");
+// Computed lazily (a function, not a module-load-time constant) so a test
+// can set NEXTELLAR_HOME_OVERRIDE after this module has already been
+// imported, matching updateNotifier.ts's pattern.
+function getConfigPath(): string {
+  return path.join(getNextellarHomeStateDir(), "config.json");
+}
+
 const DEFAULT_ENDPOINT = "https://nextellar.dev/api/telemetry";
 
 interface TelemetryConfig {
@@ -101,10 +106,11 @@ export function isTelemetryDisabledByEnv(): boolean {
 
 export async function readTelemetryConfig(): Promise<TelemetryConfig> {
   try {
-    if (!(await fs.pathExists(CONFIG_PATH))) {
+    const configPath = getConfigPath();
+    if (!(await fs.pathExists(configPath))) {
       return {};
     }
-    const raw = await fs.readJson(CONFIG_PATH);
+    const raw = await fs.readJson(configPath);
     if (!raw || typeof raw !== "object") {
       return {};
     }
@@ -117,8 +123,9 @@ export async function readTelemetryConfig(): Promise<TelemetryConfig> {
 
 async function writeTelemetryConfig(config: TelemetryConfig): Promise<void> {
   try {
-    await fs.ensureDir(NEXTELLAR_DIR);
-    await fs.writeJson(CONFIG_PATH, config, { spaces: 2 });
+    const configPath = getConfigPath();
+    await fs.ensureDir(path.dirname(configPath));
+    await fs.writeJson(configPath, config, { spaces: 2 });
   } catch {
     // Silent failure by design.
   }
@@ -294,4 +301,13 @@ export async function trackScaffoldEvent(
   });
 }
 
-export const telemetryConfigPath = CONFIG_PATH;
+/**
+ * The telemetry config file path, resolved against the current
+ * NEXTELLAR_HOME_OVERRIDE (or the real home directory) at call time. A
+ * function rather than a static export so `nextellar telemetry status`
+ * always reports where the CLI will actually read/write, even if the
+ * override changes after this module is imported.
+ */
+export function getTelemetryConfigPath(): string {
+  return getConfigPath();
+}

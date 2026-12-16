@@ -1,15 +1,14 @@
-import os from "os";
 import path from "path";
 import fs from "fs-extra";
 import pc from "picocolors";
 import { isTelemetryDisabledByEnv, isTruthyEnvFlag } from "./telemetry.js";
+import { getNextellarHomeStateDir } from "./nextellar-home.js";
 
 // A function, not a module-load-time constant: tests need to point this at
-// a temp directory, and re-reading os.homedir() per call costs nothing on
-// the once-a-day cold path this guards.
+// a temp directory, and re-reading the override/homedir per call costs
+// nothing on the once-a-day cold path this guards.
 function getUpdateCheckStatePath(): string {
-  const base = process.env.NEXTELLAR_HOME_OVERRIDE || os.homedir();
-  return path.join(base, ".nextellar", "update-check.json");
+  return path.join(getNextellarHomeStateDir(), "update-check.json");
 }
 
 const REGISTRY_URL = "https://registry.npmjs.org/nextellar/latest";

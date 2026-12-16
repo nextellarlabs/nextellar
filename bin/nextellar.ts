@@ -32,7 +32,7 @@ import {
   isTelemetryDisabledByEnv,
   maybeShowTelemetryNotice,
   setTelemetryEnabled,
-  telemetryConfigPath,
+  getTelemetryConfigPath,
 } from "../src/lib/telemetry.js";
 import { setVerbose, logVerboseError } from "../src/lib/verbose.js";
 import { maybeNotifyUpdate } from "../src/lib/updateNotifier.js";
@@ -306,7 +306,7 @@ program
       if (normalized === "status") {
         const status = await getTelemetryStatus();
         console.log(`Telemetry is ${status}.`);
-        console.log(`Config: ${telemetryConfigPath}`);
+        console.log(`Config: ${getTelemetryConfigPath()}`);
         if (isTelemetryDisabledByEnv()) {
           console.log(
             "NEXTELLAR_TELEMETRY_DISABLED is set, so telemetry is forced off for this environment.",
@@ -318,14 +318,14 @@ program
       if (normalized === "disable") {
         await setTelemetryEnabled(false);
         console.log("Telemetry disabled.");
-        console.log(`Saved to: ${telemetryConfigPath}`);
+        console.log(`Saved to: ${getTelemetryConfigPath()}`);
         return;
       }
 
       if (normalized === "enable") {
         await setTelemetryEnabled(true);
         console.log("Telemetry enabled.");
-        console.log(`Saved to: ${telemetryConfigPath}`);
+        console.log(`Saved to: ${getTelemetryConfigPath()}`);
         return;
       }
 
@@ -482,9 +482,7 @@ contractsCmd
   .option("--cwd <dir>", "Project directory")
   .action(async (opts: { cwd?: string }) => {
     try {
-      const { runContractsBuild } = await import(
-        "../src/lib/contracts-cli.js"
-      );
+      const { runContractsBuild } = await import("../src/lib/contracts-cli.js");
       await runContractsBuild(opts);
     } catch (err: any) {
       console.error(`\n❌ Error: ${err?.message || err}`);
@@ -512,9 +510,8 @@ contractsCmd
       cwd?: string;
     }) => {
       try {
-        const { runContractsDeploy } = await import(
-          "../src/lib/contracts-cli.js"
-        );
+        const { runContractsDeploy } =
+          await import("../src/lib/contracts-cli.js");
         await runContractsDeploy(opts);
       } catch (err: any) {
         console.error(`\n❌ Error: ${err?.message || err}`);
@@ -547,9 +544,8 @@ contractsCmd
       },
     ) => {
       try {
-        const { runContractsInvoke } = await import(
-          "../src/lib/contracts-cli.js"
-        );
+        const { runContractsInvoke } =
+          await import("../src/lib/contracts-cli.js");
         await runContractsInvoke({
           ...opts,
           args,
