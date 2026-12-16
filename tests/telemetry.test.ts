@@ -32,6 +32,7 @@ const mockFetch = jest.fn();
 
 const {
   isTelemetryDisabledByEnv,
+  isTruthyEnvFlag,
   readTelemetryConfig,
   setTelemetryEnabled,
   getTelemetryStatus,
@@ -135,6 +136,20 @@ describe("telemetry (#945)", () => {
       (value) => {
         process.env.NEXTELLAR_TELEMETRY_DISABLED = value;
         expect(isTelemetryDisabledByEnv()).toBe(false);
+      },
+    );
+
+    it.each(["1", "true", "yes", "on", "TRUE", "On"])(
+      "isTruthyEnvFlag treats %s as truthy, shared by other env flags like NEXTELLAR_NO_UPDATE_NOTIFIER",
+      (value) => {
+        expect(isTruthyEnvFlag(value)).toBe(true);
+      },
+    );
+
+    it.each(["0", "false", "no", "off", "", undefined])(
+      "isTruthyEnvFlag treats %s as falsy",
+      (value) => {
+        expect(isTruthyEnvFlag(value)).toBe(false);
       },
     );
 
