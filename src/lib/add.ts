@@ -95,6 +95,73 @@ export async function resolveProjectTemplate(
   return { name, dir, defaultDir };
 }
 
+/** Reads a template directory's package.json, or {} if it is missing/unreadable. */
+async function readTemplatePackageJson(
+  templateDir: string,
+): Promise<Record<string, unknown>> {
+  try {
+    return await fs.readJson(path.join(templateDir, "package.json"));
+  } catch {
+    return {};
+  }
+}
+
+function getDependencyRange(
+  pkgJson: Record<string, unknown>,
+  name: string,
+): string | null {
+  const deps = {
+    ...((pkgJson.dependencies as Record<string, string>) || {}),
+    ...((pkgJson.devDependencies as Record<string, string>) || {}),
+  };
+  return typeof deps[name] === "string" ? deps[name] : null;
+}
+
+/**
+ * Resolves the version range a dependency should be installed at: the range
+ * declared in the project's template package.json, falling back to the
+ * default template's package.json when the project template doesn't declare
+ * it (e.g. a feature whose files were backfilled from the default template).
+ * Returns null when neither template declares the dependency, in which case
+ * the caller installs the bare package name (whatever npm resolves as latest).
+ */
+async function resolveDependencyRange(
+  template: ResolvedTemplate,
+  name: string,
+): Promise<string | null> {
+  const templatePkg = await readTemplatePackageJson(template.dir);
+  const range = getDependencyRange(templatePkg, name);
+  if (range) return range;
+
+  if (template.dir === template.defaultDir) return null;
+
+  const defaultPkg = await readTemplatePackageJson(template.defaultDir);
+  return getDependencyRange(defaultPkg, name);
+}
+
+/** Extracts the leading major version number from a semver range, e.g. "^14.1.0" -> 14, ">=1.0.0 <2.0.0" -> 1. Returns null for ranges with no leading number (e.g. "*", "latest"). */
+function extractMajorVersion(range: string): number | null {
+  const match = range.trim().match(/(\d+)/);
+  return match ? parseInt(match[1], 10) : null;
+}
+
+/**
+ * A deliberately simple compatibility check (major-version comparison, not
+ * full semver range intersection — this CLI has no semver dependency) used
+ * only to decide whether to warn, never to block. When either range's major
+ * version can't be read (e.g. "*", "latest"), assume compatible rather than
+ * warn on something we can't actually evaluate.
+ */
+function rangesLikelyIncompatible(
+  existingRange: string,
+  templateRange: string,
+): boolean {
+  const existingMajor = extractMajorVersion(existingRange);
+  const templateMajor = extractMajorVersion(templateRange);
+  if (existingMajor === null || templateMajor === null) return false;
+  return existingMajor !== templateMajor;
+}
+
 /**
  * Install npm packages in the project. Uses add/install depending on package manager.
  */
@@ -335,11 +402,33 @@ export async function runAdd(
 
   if (!dryRun && !skipInstall && allNpmDeps.size > 0) {
     const pkgJson = await fs.readJson(pkgPath);
-    const existingDeps = {
+    const existingDeps: Record<string, string> = {
       ...(pkgJson.dependencies || {}),
       ...(pkgJson.devDependencies || {}),
     };
-    const toInstall = [...allNpmDeps].filter((pkg) => !existingDeps[pkg]);
+
+    const toInstall: string[] = [];
+    for (const pkg of allNpmDeps) {
+      const existingRange = existingDeps[pkg];
+      if (existingRange) {
+        const templateRange = await resolveDependencyRange(template, pkg);
+        if (
+          templateRange &&
+          rangesLikelyIncompatible(existingRange, templateRange)
+        ) {
+          console.log(
+            pc.yellow(
+              `Warning: "${pkg}" is already installed at "${existingRange}", which looks incompatible with the ${pc.bold(template.name)} template's "${templateRange}". The existing version was left as-is; review it manually.`,
+            ),
+          );
+        }
+        continue;
+      }
+
+      const templateRange = await resolveDependencyRange(template, pkg);
+      toInstall.push(templateRange ? `${pkg}@${templateRange}` : pkg);
+    }
+
     if (toInstall.length > 0) {
       const ok = await installPackages(cwd, toInstall, packageManager);
       if (!ok) {
