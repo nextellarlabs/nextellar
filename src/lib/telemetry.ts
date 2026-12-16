@@ -78,13 +78,25 @@ function sanitizeProperties(
 const TELEMETRY_TIMEOUT_MS = 3000;
 const pendingTelemetryRequests = new Set<Promise<void>>();
 
-export function isTelemetryDisabledByEnv(): boolean {
-  const value = process.env.NEXTELLAR_TELEMETRY_DISABLED;
+/**
+ * Parses an environment variable's string value as a boolean flag, treating
+ * "1", "true", "yes", or "on" (case-insensitive) as truthy and everything
+ * else — including "0", "false", "no", "off", and unset/empty — as falsy.
+ *
+ * Shared so every env-var "disable this feature" flag in the CLI agrees on
+ * the same spellings; see isTelemetryDisabledByEnv below and
+ * NEXTELLAR_NO_UPDATE_NOTIFIER in updateNotifier.ts.
+ */
+export function isTruthyEnvFlag(value: string | undefined): boolean {
   if (!value) {
     return false;
   }
 
   return /^(1|true|yes|on)$/i.test(value.trim());
+}
+
+export function isTelemetryDisabledByEnv(): boolean {
+  return isTruthyEnvFlag(process.env.NEXTELLAR_TELEMETRY_DISABLED);
 }
 
 export async function readTelemetryConfig(): Promise<TelemetryConfig> {

@@ -2,6 +2,7 @@ import os from "os";
 import path from "path";
 import fs from "fs-extra";
 import pc from "picocolors";
+import { isTelemetryDisabledByEnv, isTruthyEnvFlag } from "./telemetry.js";
 
 // A function, not a module-load-time constant: tests need to point this at
 // a temp directory, and re-reading os.homedir() per call costs nothing on
@@ -104,8 +105,8 @@ export async function maybeNotifyUpdate(
 
   if (
     noTelemetryFlag ||
-    process.env.NEXTELLAR_TELEMETRY_DISABLED ||
-    process.env.NEXTELLAR_NO_UPDATE_NOTIFIER ||
+    isTelemetryDisabledByEnv() ||
+    isTruthyEnvFlag(process.env.NEXTELLAR_NO_UPDATE_NOTIFIER) ||
     process.env.CI
   ) {
     return;
