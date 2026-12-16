@@ -2,31 +2,14 @@ import { jest } from "@jest/globals";
 import fs from "fs-extra";
 import os from "os";
 import path from "path";
-import { fileURLToPath } from "url";
 
-// Genuine ESM module, so this needs jest.unstable_mockModule rather than
-// the classic jest.mock (see tests/scaffold.test.ts for the same note).
-// telemetry.ts derives its config path from os.homedir() at import time —
-// redirect it to an isolated temp dir so tests never touch the real
-// ~/.nextellar/config.json.
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// telemetry.ts computes its config path (path.join(os.homedir(), ...)) at
-// module-load time, so the mocked homedir must resolve to a real directory
-// before the dynamic import below runs — a per-test tmpdir assigned inside
-// beforeEach would be undefined at that point. Each test still gets
-// isolation by clearing/removing this directory's contents around it.
+// telemetry.ts resolves its config path through NEXTELLAR_HOME_OVERRIDE
+// lazily (see src/lib/nextellar-home.ts), so tests can redirect it to an
+// isolated temp dir without mocking the "os" module at all, and never touch
+// the real ~/.nextellar/config.json.
 const realHome = os.homedir();
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "nextellar-telemetry-"));
-
-jest.unstable_mockModule("os", () => ({
-  default: {
-    ...os,
-    homedir: () => tmpHome,
-  },
-  homedir: () => tmpHome,
-}));
+process.env.NEXTELLAR_HOME_OVERRIDE = tmpHome;
 
 const mockFetch = jest.fn();
 
@@ -39,7 +22,7 @@ const {
   maybeShowTelemetryNotice,
   trackScaffoldEvent,
   flushTelemetry,
-  telemetryConfigPath,
+  getTelemetryConfigPath,
   ALLOWED_PROPERTY_KEYS,
 } = await import("../src/lib/telemetry");
 
@@ -76,6 +59,7 @@ describe("telemetry (#945)", () => {
   });
 
   afterAll(async () => {
+    delete process.env.NEXTELLAR_HOME_OVERRIDE;
     await fs.remove(tmpHome);
   });
 
@@ -171,14 +155,30 @@ describe("telemetry (#945)", () => {
       await setTelemetryEnabled(true);
       await setTelemetryEnabled(false);
 
-      expect(telemetryConfigPath.startsWith(tmpHome)).toBe(true);
-      expect(
-        telemetryConfigPath.startsWith(path.join(realHome, ".nextellar")),
-      ).toBe(false);
+      const configPath = getTelemetryConfigPath();
+      expect(configPath.startsWith(tmpHome)).toBe(true);
+      expect(configPath.startsWith(path.join(realHome, ".nextellar"))).toBe(
+        false,
+      );
 
-      const onDisk = await fs.readJson(telemetryConfigPath);
+      const onDisk = await fs.readJson(configPath);
       expect(onDisk.telemetry.enabled).toBe(false);
       expect(await getTelemetryStatus()).toBe("disabled");
+    });
+
+    it("recomputes the config path from the current override rather than caching it", async () => {
+      const secondHome = await fs.mkdtemp(
+        path.join(os.tmpdir(), "nextellar-telemetry-override-"),
+      );
+      const original = process.env.NEXTELLAR_HOME_OVERRIDE;
+      try {
+        process.env.NEXTELLAR_HOME_OVERRIDE = secondHome;
+        expect(getTelemetryConfigPath().startsWith(secondHome)).toBe(true);
+        expect(getTelemetryConfigPath().startsWith(tmpHome)).toBe(false);
+      } finally {
+        process.env.NEXTELLAR_HOME_OVERRIDE = original;
+        await fs.remove(secondHome);
+      }
     });
 
     it("env override wins even when the persisted config says enabled", async () => {
@@ -419,8 +419,8 @@ describe("telemetry (#945)", () => {
     });
 
     it("config path lives under the home directory as documented", () => {
-      expect(telemetryConfigPath).toContain(".nextellar");
-      expect(telemetryConfigPath).toContain("config.json");
+      expect(getTelemetryConfigPath()).toContain(".nextellar");
+      expect(getTelemetryConfigPath()).toContain("config.json");
     });
   });
 });

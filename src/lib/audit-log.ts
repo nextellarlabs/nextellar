@@ -1,6 +1,7 @@
 import path from "path";
 import fs from "fs-extra";
 import { getTelemetryStatus } from "./telemetry.js";
+import { NEXTELLAR_DIRNAME } from "./nextellar-home.js";
 
 export type AuditAction = "add" | "add-contract" | "upgrade";
 
@@ -11,7 +12,7 @@ export interface AuditLogEntry {
 }
 
 export function auditLogPath(cwd: string): string {
-  return path.join(cwd, ".nextellar", "audit.log");
+  return path.join(cwd, NEXTELLAR_DIRNAME, "audit.log");
 }
 
 /**
