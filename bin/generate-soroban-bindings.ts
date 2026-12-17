@@ -46,6 +46,38 @@ interface BindingGeneratorOptions {
 }
 
 /**
+ * Split generic type arguments respecting bracket nesting
+ * e.g., "map<u32, vec<u64>>, string" -> ["map<u32, vec<u64>>", "string"]
+ */
+function splitGenericArgs(content: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let depth = 0;
+
+  for (let i = 0; i < content.length; i++) {
+    const char = content[i];
+    if (char === "<") {
+      depth++;
+      current += char;
+    } else if (char === ">") {
+      depth--;
+      current += char;
+    } else if (char === "," && depth === 0) {
+      args.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+
+  if (current.trim()) {
+    args.push(current.trim());
+  }
+
+  return args;
+}
+
+/**
  * Convert Soroban type to TypeScript type
  */
 function sorobanTypeToTs(sorobanType: string): string {
@@ -70,22 +102,36 @@ function sorobanTypeToTs(sorobanType: string): string {
     const inner = sorobanType.slice(4, -1);
     return `${sorobanTypeToTs(inner)}[]`;
   }
+  if (sorobanType.startsWith("map<")) {
+    const inner = sorobanType.slice(4, -1);
+    const parts = splitGenericArgs(inner);
+    if (parts.length === 2) {
+      const keyType = sorobanTypeToTs(parts[0]);
+      const valueType = sorobanTypeToTs(parts[1]);
+      return `Map<${keyType}, ${valueType}>`;
+    }
+    console.warn(`Unsupported map type: ${sorobanType}`);
+    return "unknown";
+  }
   if (sorobanType.startsWith("option<")) {
     const inner = sorobanType.slice(7, -1);
-    return `${sorobanTypeToTs(inner)} | null`;
+    return `${sorobanTypeToTs(inner)} | undefined`;
   }
   if (sorobanType.startsWith("result<")) {
     // result<T, E> -> { ok: T } | { err: E }
-    const parts = sorobanType
-      .slice(7, -1)
-      .split(",")
-      .map((s) => s.trim());
+    const inner = sorobanType.slice(7, -1);
+    const parts = splitGenericArgs(inner);
     const okType = sorobanTypeToTs(parts[0]);
     const errType = parts[1] ? sorobanTypeToTs(parts[1]) : "string";
     return `{ ok: ${okType} } | { err: ${errType} }`;
   }
 
-  return typeMap[sorobanType] || "unknown";
+  if (typeMap[sorobanType]) {
+    return typeMap[sorobanType];
+  }
+
+  console.warn(`Unsupported Soroban type: ${sorobanType}`);
+  return "unknown";
 }
 
 /**

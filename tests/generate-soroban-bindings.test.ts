@@ -142,7 +142,7 @@ describe("Soroban Binding Generator", () => {
       expect(bindings).toContain("type GetTagsResult = string[];");
     });
 
-    it("should convert Soroban option<T> to TypeScript T | null", () => {
+    it("should convert Soroban option<T> to TypeScript T | undefined", () => {
       const spec = {
         functions: [
           {
@@ -154,7 +154,172 @@ describe("Soroban Binding Generator", () => {
       };
 
       const bindings = generateBindings(spec);
-      expect(bindings).toContain("type GetOptionalResult = number | null;");
+      expect(bindings).toContain(
+        "type GetOptionalResult = number | undefined;",
+      );
+    });
+
+    it("should convert Soroban map<K, V> to TypeScript Map<K, V>", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getMapping",
+            inputs: [],
+            outputs: [{ name: "mapping", type: "map<u32, u128>" }],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetMappingResult = Map<number, bigint>;",
+      );
+    });
+
+    it("should convert Soroban result<T, E> to TypeScript union", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getResult",
+            inputs: [],
+            outputs: [{ name: "result", type: "result<u32, string>" }],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetResultResult = { ok: number } | { err: string };",
+      );
+    });
+
+    it("should handle nested generics: vec<map<u32, u128>>", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getVecOfMaps",
+            inputs: [],
+            outputs: [{ name: "data", type: "vec<map<u32, u128>>" }],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetVecOfMapsResult = Map<number, bigint>[];",
+      );
+    });
+
+    it("should handle nested generics: map<u32, vec<u64>>", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getMapOfVecs",
+            inputs: [],
+            outputs: [{ name: "data", type: "map<u32, vec<u64>>" }],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetMapOfVecsResult = Map<number, bigint[]>;",
+      );
+    });
+
+    it("should handle nested generics: result<map<u32, u128>, string>", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getComplexResult",
+            inputs: [],
+            outputs: [{ name: "data", type: "result<map<u32, u128>, string>" }],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetComplexResultResult = { ok: Map<number, bigint> } | { err: string };",
+      );
+    });
+
+    it("should handle deeply nested generics: vec<result<map<u32, u64>, string>>", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getDeepNested",
+            inputs: [],
+            outputs: [
+              {
+                name: "data",
+                type: "vec<result<map<u32, u64>, string>>",
+              },
+            ],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetDeepNestedResult = { ok: Map<number, bigint> } | { err: string }[];",
+      );
+    });
+
+    it("should handle option<vec<u32>>", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getOptionalVec",
+            inputs: [],
+            outputs: [{ name: "data", type: "option<vec<u32>>" }],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetOptionalVecResult = number[] | undefined;",
+      );
+    });
+
+    it("should handle option<map<string, u64>>", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getOptionalMap",
+            inputs: [],
+            outputs: [{ name: "data", type: "option<map<string, u64>>" }],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetOptionalMapResult = Map<string, bigint> | undefined;",
+      );
+    });
+
+    it("should handle result with complex nested ok type", () => {
+      const spec = {
+        functions: [
+          {
+            name: "getComplexOk",
+            inputs: [],
+            outputs: [
+              {
+                name: "data",
+                type: "result<vec<map<u32, u64>>, u32>",
+              },
+            ],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain(
+        "type GetComplexOkResult = { ok: Map<number, bigint>[] } | { err: number };",
+      );
     });
   });
 
@@ -312,6 +477,21 @@ describe("Soroban Binding Generator", () => {
       const bindings = generateBindings(spec);
       expect(bindings).toContain('type: "vec"');
     });
+
+    it("should generate map type hint for map parameters", () => {
+      const spec = {
+        functions: [
+          {
+            name: "setMapping",
+            inputs: [{ name: "data", type: "map<u32, u128>" }],
+            outputs: [],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec);
+      expect(bindings).toContain('type: "map"');
+    });
   });
 
   describe("Documentation", () => {
@@ -394,29 +574,33 @@ import type { SorobanContractReturn, TypedArg } from '@/hooks/useSorobanContract
     code += `}\n\n`;
   }
 
-  for (const fn of spec.functions) {
-    const interfaceName = `${capitalizeFirst(fn.name)}Args`;
-    if (fn.doc) code += `// ${fn.doc}\n`;
-    code += `export interface ${interfaceName}`;
+  if (spec.functions.length > 0) {
+    for (const fn of spec.functions) {
+      const interfaceName = `${capitalizeFirst(fn.name)}Args`;
+      if (fn.doc) code += `// ${fn.doc}\n`;
+      code += `export interface ${interfaceName}`;
 
-    if (fn.inputs.length === 0) {
-      code += ` {}\n\n`;
-    } else {
-      code += ` {\n`;
-      for (const input of fn.inputs) {
-        code += `  ${input.name}: ${sorobanTypeToTs(input.type)};`;
-        if (input.doc) code += ` // ${input.doc}`;
-        code += `\n`;
+      if (fn.inputs.length === 0) {
+        code += ` {}\n\n`;
+      } else {
+        code += ` {\n`;
+        for (const input of fn.inputs) {
+          code += `  ${input.name}: ${sorobanTypeToTs(input.type)};`;
+          if (input.doc) code += ` // ${input.doc}`;
+          code += `\n`;
+        }
+        code += `}\n\n`;
       }
-      code += `}\n\n`;
     }
   }
 
-  for (const fn of spec.functions) {
-    if (fn.outputs.length > 0) {
-      const returnInterfaceName = `${capitalizeFirst(fn.name)}Result`;
-      if (fn.outputs.length === 1) {
-        code += `export type ${returnInterfaceName} = ${sorobanTypeToTs(fn.outputs[0].type)};\n\n`;
+  if (spec.functions.length > 0) {
+    for (const fn of spec.functions) {
+      if (fn.outputs.length > 0) {
+        const returnInterfaceName = `${capitalizeFirst(fn.name)}Result`;
+        if (fn.outputs.length === 1) {
+          code += `export type ${returnInterfaceName} = ${sorobanTypeToTs(fn.outputs[0].type)};\n\n`;
+        }
       }
     }
   }
@@ -445,6 +629,34 @@ import type { SorobanContractReturn, TypedArg } from '@/hooks/useSorobanContract
   return code;
 }
 
+function splitGenericArgs(content: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let depth = 0;
+
+  for (let i = 0; i < content.length; i++) {
+    const char = content[i];
+    if (char === "<") {
+      depth++;
+      current += char;
+    } else if (char === ">") {
+      depth--;
+      current += char;
+    } else if (char === "," && depth === 0) {
+      args.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+
+  if (current.trim()) {
+    args.push(current.trim());
+  }
+
+  return args;
+}
+
 function sorobanTypeToTs(sorobanType: string): string {
   const typeMap: Record<string, string> = {
     u32: "number",
@@ -466,9 +678,26 @@ function sorobanTypeToTs(sorobanType: string): string {
     const inner = sorobanType.slice(4, -1);
     return `${sorobanTypeToTs(inner)}[]`;
   }
+  if (sorobanType.startsWith("map<")) {
+    const inner = sorobanType.slice(4, -1);
+    const parts = splitGenericArgs(inner);
+    if (parts.length === 2) {
+      const keyType = sorobanTypeToTs(parts[0]);
+      const valueType = sorobanTypeToTs(parts[1]);
+      return `Map<${keyType}, ${valueType}>`;
+    }
+    return "unknown";
+  }
   if (sorobanType.startsWith("option<")) {
     const inner = sorobanType.slice(7, -1);
-    return `${sorobanTypeToTs(inner)} | null`;
+    return `${sorobanTypeToTs(inner)} | undefined`;
+  }
+  if (sorobanType.startsWith("result<")) {
+    const inner = sorobanType.slice(7, -1);
+    const parts = splitGenericArgs(inner);
+    const okType = sorobanTypeToTs(parts[0]);
+    const errType = parts[1] ? sorobanTypeToTs(parts[1]) : "string";
+    return `{ ok: ${okType} } | { err: ${errType} }`;
   }
 
   return typeMap[sorobanType] || "unknown";
@@ -491,6 +720,9 @@ function sorobanTypeToHint(sorobanType: string): string {
 
   if (sorobanType.startsWith("vec<")) {
     return '"vec"';
+  }
+  if (sorobanType.startsWith("map<")) {
+    return '"map"';
   }
 
   return hintMap[sorobanType] || '"unknown"';
