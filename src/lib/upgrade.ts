@@ -10,6 +10,7 @@ import {
   migrateProjectConfig,
 } from "./project-config.js";
 import { getTemplate } from "./templates.js";
+import { compareVersions } from "./semver.js";
 import {
   createReadlineUpgradePrompt,
   formatBytes,
@@ -199,17 +200,6 @@ export function renderInteractivePreview(
   }
 
   return [header, ...lines];
-}
-
-/** Compares dotted version strings numerically; non-numeric parts sort as 0. */
-function compareVersions(a: string, b: string): number {
-  const pa = a.split(".").map((p) => parseInt(p, 10) || 0);
-  const pb = b.split(".").map((p) => parseInt(p, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] || 0) - (pb[i] || 0);
-    if (diff !== 0) return diff < 0 ? -1 : 1;
-  }
-  return 0;
 }
 
 function findTemplateDir(templateName: string) {
@@ -486,7 +476,8 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       "../../package.json",
     ),
   );
-  const cliVersion: string = myPkg.version || "0.0.0";
+  const cliVersion =
+    typeof myPkg.version === "string" && myPkg.version ? myPkg.version : "unknown";
 
   console.log(pc.cyan("Nextellar Upgrade"));
   console.log(`Project template: ${pc.bold(templateName)}`);
@@ -501,10 +492,7 @@ export async function upgrade(opts: UpgradeOptions = {}) {
   }
   console.log("");
 
-  if (
-    currentVersion !== "unknown" &&
-    compareVersions(cliVersion, currentVersion) < 0
-  ) {
+  if (compareVersions(cliVersion, currentVersion) === -1) {
     console.log(
       pc.red(
         `⚠️  Installed Nextellar CLI (${cliVersion}) is older than this project (${currentVersion}).`,
