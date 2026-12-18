@@ -71,5 +71,6 @@ Not collected:
 
 - Telemetry is non-blocking and fire-and-forget.
 - Request timeout is 3 seconds.
+- The wait at exit is bounded: before the CLI exits it waits for in-flight telemetry requests for at most 3 seconds. When requests finish sooner, the wait ends immediately and its timer is cleared, so a successful command does not idle for the full 3 seconds.
 - Failures are silent and never block scaffolding.
 - Offline execution is supported (no errors surfaced to users).
