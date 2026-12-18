@@ -477,7 +477,9 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     ),
   );
   const cliVersion =
-    typeof myPkg.version === "string" && myPkg.version ? myPkg.version : "unknown";
+    typeof myPkg.version === "string" && myPkg.version
+      ? myPkg.version
+      : "unknown";
 
   console.log(pc.cyan("Nextellar Upgrade"));
   console.log(`Project template: ${pc.bold(templateName)}`);
