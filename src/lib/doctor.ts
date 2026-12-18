@@ -38,15 +38,15 @@ const DEFAULT_SOROBAN = "https://soroban-testnet.stellar.org";
 
 // Accept only well-formed http(s) URLs from flags/config so a malformed value
 // fails fast with a clear message instead of crashing a check's error path.
-function assertValidUrl(url: string, flag: string): void {
+function assertValidUrl(url: string, source: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    throw new Error(`Invalid ${flag}: "${url}" is not a valid URL.`);
+    throw new Error(`Invalid ${source}: "${url}" is not a valid URL.`);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`Invalid ${flag}: "${url}" must use http or https.`);
+    throw new Error(`Invalid ${source}: "${url}" must use http or https.`);
   }
 }
 
@@ -86,6 +86,15 @@ function resolveUrls(
     } catch {
       // ignore corrupt config
     }
+  }
+
+  // Validated outside the try above so a bad URL isn't swallowed with corrupt
+  // JSON, and only when used, so a flag can still override a bad config value.
+  if (!horizonUrl && configHorizon) {
+    assertValidUrl(configHorizon, "horizonUrl in .nextellar/config.json");
+  }
+  if (!sorobanUrl && configSoroban) {
+    assertValidUrl(configSoroban, "sorobanUrl in .nextellar/config.json");
   }
 
   return {
