@@ -23,8 +23,10 @@ const {
   trackScaffoldEvent,
   flushTelemetry,
   getTelemetryConfigPath,
+  resetTelemetryEndpointWarning,
   ALLOWED_PROPERTY_KEYS,
 } = await import("../src/lib/telemetry");
+const { setVerbose } = await import("../src/lib/verbose");
 
 const baseProperties = {
   template: "default" as const,
@@ -337,6 +339,116 @@ describe("telemetry (#945)", () => {
       expect((mockFetch.mock.calls[0] as [string])[0]).toBe(
         "http://localhost:9999/custom-telemetry",
       );
+    });
+
+    describe("override validation", () => {
+      let consoleErrorSpy: jest.SpiedFunction<typeof console.error>;
+
+      beforeEach(() => {
+        resetTelemetryEndpointWarning();
+        consoleErrorSpy = jest
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        consoleErrorSpy.mockRestore();
+        setVerbose(false);
+      });
+
+      async function track(endpoint: string, times = 1): Promise<void> {
+        process.env.NEXTELLAR_TELEMETRY_ENDPOINT = endpoint;
+        await setTelemetryEnabled(true);
+        for (let i = 0; i < times; i++) {
+          await trackScaffoldEvent(baseProperties);
+        }
+        await flushTelemetry();
+      }
+
+      it("sends to an https override", async () => {
+        await track("https://telemetry.example.com/events");
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect((mockFetch.mock.calls[0] as [string])[0]).toBe(
+          "https://telemetry.example.com/events",
+        );
+      });
+
+      it.each(["http://localhost:9999/t", "http://127.0.0.1:9999/t"])(
+        "sends to the http loopback override %s",
+        async (endpoint) => {
+          await track(endpoint);
+
+          expect(mockFetch).toHaveBeenCalledTimes(1);
+          expect((mockFetch.mock.calls[0] as [string])[0]).toBe(endpoint);
+        },
+      );
+
+      it.each([
+        "http://example.com/t",
+        "http://localhost.evil.com/t",
+        "http://127.0.0.1.evil.com/t",
+        "http://localhost@evil.com/t",
+        "http://[::1]:9999/t",
+      ])("skips sending to the http remote override %s", async (endpoint) => {
+        await track(endpoint);
+
+        expect(mockFetch).not.toHaveBeenCalled();
+      });
+
+      it.each(["not a url", "localhost:9999/t", "ftp://localhost/t", "   "])(
+        "skips sending to the malformed or unsupported override %j",
+        async (endpoint) => {
+          await track(endpoint);
+
+          expect(mockFetch).not.toHaveBeenCalled();
+        },
+      );
+
+      it("does not fall back to the default endpoint when an override is rejected", async () => {
+        await track("http://example.com/t");
+
+        expect(mockFetch).not.toHaveBeenCalledWith(
+          "https://nextellar.dev/api/telemetry",
+          expect.anything(),
+        );
+      });
+
+      it("prints a single warning in verbose mode across repeated rejected sends", async () => {
+        setVerbose(true);
+        await track("http://example.com/t", 3);
+
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          expect.stringContaining("NEXTELLAR_TELEMETRY_ENDPOINT"),
+        );
+      });
+
+      it("does not echo the rejected value in the warning", async () => {
+        setVerbose(true);
+        await track("http://user:secret@example.com/t");
+
+        expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+        expect(String(consoleErrorSpy.mock.calls[0][0])).not.toContain(
+          "secret",
+        );
+      });
+
+      it("prints no warning when verbose mode is off", async () => {
+        await track("http://example.com/t");
+
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+      });
+
+      it("prints no warning for an accepted override in verbose mode", async () => {
+        setVerbose(true);
+        await track("https://telemetry.example.com/events");
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+      });
     });
 
     it("makes no request to a custom endpoint when disabled", async () => {
