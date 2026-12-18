@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useRef, useEffect } from 'react';
-import { Horizon, Keypair, TransactionBuilder, Operation, Networks, Asset, Memo, BASE_FEE, Transaction } from '@stellar/stellar-sdk';
+import { Horizon, Keypair, TransactionBuilder, Operation, Networks, Asset, Memo, Transaction } from '@stellar/stellar-sdk';
+import { resolveBaseFee } from '../lib/horizon-fees';
+import { submitTransactionWithTimeoutRecovery } from '../lib/horizon-submit';
 import { useWalletConfig } from '../contexts';
 import { decodeResultCodes } from '../lib/stellarResultCodes';
 // Default configuration
@@ -137,9 +139,15 @@ export function useStellarPayment(opts) {
             const asset = params.asset === 'XLM' || !params.asset
                 ? Asset.native()
                 : new Asset(params.asset.code, params.asset.issuer);
+            // Resolve surge-aware base fee from Horizon fee_stats (or explicit override)
+            const fee = await resolveBaseFee(serverRef.current, {
+                fee: params.fee,
+                percentile: params.feePercentile,
+                maxFeeStroops: params.maxFeeStroops,
+            });
             // Build transaction
             const txBuilder = new TransactionBuilder(account, {
-                fee: BASE_FEE,
+                fee,
                 networkPassphrase: getNetworkPassphrase(),
             });
             // Add payment operation
@@ -195,8 +203,8 @@ export function useStellarPayment(opts) {
         try {
             // Parse the signed transaction
             const transaction = new Transaction(signedXdrBase64, getNetworkPassphrase());
-            // Submit to network
-            const result = await serverRef.current.submitTransaction(transaction);
+            // Submit to network with Horizon 504 timeout recovery (#1401)
+            const result = await submitTransactionWithTimeoutRecovery(serverRef.current, transaction);
             return {
                 success: true,
                 txHash: result.hash,

@@ -11,6 +11,23 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- Surge-aware Horizon `fee_stats` helper (`lib/horizon-fees`) with per-server
+  caching, configurable percentile, fee cap, and explicit caller fee override
+  wired across classic transaction builders (`useStellarPayment`,
+  `useStellarWallet`, `WalletProvider`, `multisig`, `usePathPayment`,
+  `useTrustlines`, `useAccountData`, `useAccountMerge`, `useBumpSequence`,
+  `useClaimableBalanceList`). (#1400)
+- Horizon 504 submission timeout recovery helper (`lib/horizon-submit`) that
+  surfaces a `pending_timeout_check` state, polls Horizon by transaction hash
+  for a bounded window, and only resubmits the identical signed envelope if the
+  hash is confirmed not found (404). (#1401)
+- `useSep24Interactive` now opens a blank popup synchronously during user
+  activation before navigating to the anchor URL (closing it on error and
+  supporting `noopener` semantics), stops polling on HTTP 401 with an
+  `auth_expired` state, replaces `setInterval` with a non-overlapping
+  self-scheduling timeout, and surfaces withdrawal transfer instructions via
+  `withdrawalInstructions` / `onWithdrawalReady` on
+  `pending_user_transfer_start`. (#1423, #1424)
 - `full` template now ships the wallet and account components
   (`WalletConnectButton`, `AccountSwitcher`, `NetworkSwitcher`,
   `NetworkMismatchBanner`), the UI utilities (`CopyButton`, `EmptyState`,
