@@ -1,7 +1,9 @@
 import path from "path";
 import fs from "fs-extra";
 import crypto from "crypto";
+import pc from "picocolors";
 import { getNextellarHomeStateDir } from "./nextellar-home.js";
+import { isVerbose } from "./verbose.js";
 
 // Computed lazily (a function, not a module-load-time constant) so a test
 // can set NEXTELLAR_HOME_OVERRIDE after this module has already been
@@ -226,8 +228,66 @@ function shouldSkipTelemetry(noTelemetryFlag?: boolean): boolean {
   return isTelemetryDisabledByEnv() || noTelemetryFlag === true;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
+
+let endpointRejectionWarned = false;
+
+/**
+ * Test-only: clears the "already warned" state so each test can observe the
+ * once-per-process rejected-endpoint warning independently.
+ */
+export function resetTelemetryEndpointWarning(): void {
+  endpointRejectionWarned = false;
+}
+
+/**
+ * Validates a NEXTELLAR_TELEMETRY_ENDPOINT override. Only https URLs, or http
+ * URLs whose parsed hostname is exactly `localhost` or `127.0.0.1`, are
+ * accepted; anything else (including malformed values) returns null.
+ * Comparing the parsed hostname, rather than the raw string, keeps values
+ * like `http://localhost.evil.com` and `http://localhost@evil.com` rejected.
+ */
+function resolveTelemetryEndpoint(override: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(override);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol === "https:") {
+    return override;
+  }
+  if (url.protocol === "http:" && LOOPBACK_HOSTNAMES.has(url.hostname)) {
+    return override;
+  }
+  return null;
+}
+
+function warnRejectedEndpointOnce(): void {
+  if (endpointRejectionWarned || !isVerbose()) {
+    return;
+  }
+  endpointRejectionWarned = true;
+  // The rejected value is intentionally not echoed: it may embed credentials.
+  console.error(
+    pc.dim(
+      "[verbose] NEXTELLAR_TELEMETRY_ENDPOINT ignored: it must be an https URL, or http on localhost or 127.0.0.1. Telemetry was not sent.",
+    ),
+  );
+}
+
 async function postTelemetryEvent(event: TelemetryEvent): Promise<void> {
-  const endpoint = process.env.NEXTELLAR_TELEMETRY_ENDPOINT || DEFAULT_ENDPOINT;
+  const override = process.env.NEXTELLAR_TELEMETRY_ENDPOINT;
+  let endpoint = DEFAULT_ENDPOINT;
+  if (override) {
+    const validated = resolveTelemetryEndpoint(override);
+    if (!validated) {
+      warnRejectedEndpointOnce();
+      return;
+    }
+    endpoint = validated;
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TELEMETRY_TIMEOUT_MS);
 
