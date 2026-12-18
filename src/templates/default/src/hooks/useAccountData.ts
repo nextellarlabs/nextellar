@@ -7,11 +7,11 @@ import {
   TransactionBuilder,
   Operation,
   Networks,
-  BASE_FEE,
   Transaction,
   xdr,
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
+import { resolveBaseFee } from '../lib/horizon-fees';
 
 /**
  * Account data entry interface representing a key-value pair stored on a Stellar account
@@ -392,9 +392,11 @@ export function useAccountData(
         : value;
       const valueBase64 = btoa(String.fromCharCode(...valueBytes));
 
+      const fee = await resolveBaseFee(serverRef.current);
+
       // Build transaction
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: getNetworkPassphrase(),
       });
 
@@ -456,9 +458,11 @@ export function useAccountData(
       // Load source account
       const account = await serverRef.current.loadAccount(publicKey);
 
+      const fee = await resolveBaseFee(serverRef.current);
+
       // Build transaction
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: getNetworkPassphrase(),
       });
 

@@ -7,7 +7,6 @@ import {
   Operation,
   Networks,
   Asset,
-  BASE_FEE
 } from '@stellar/stellar-sdk';
 // `ISupportedWallet`/`WalletNetwork` are only imported for their types below;
 // the runtime enum value is read off the lazily-loaded module at call sites
@@ -17,6 +16,12 @@ import type { ISupportedWallet, WalletNetwork } from "@creit.tech/stellar-wallet
 import { NETWORKS, NetworkConfig, assertValidNetworkUrl } from '../config/networks';
 import { storage } from '../lib/storage';
 import { toStellarMemo, type PaymentMemo } from '../lib/memo';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmissionStatus,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 // `@creit.tech/stellar-wallets-kit` pulls in every wallet connector module
 // (Freighter, Albedo, Lobstr, xBull, Hana). None of that is needed for the
@@ -83,6 +88,16 @@ export interface PaymentOptions {
    * submit themselves.
    */
   sponsor?: string;
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
+  fee?: number | string;
+  /** Explicit fee-bump maxFee override in stroops when `sponsor` is set. */
+  maxFee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops when using Horizon `fee_stats` (default `100_000`). */
+  maxFeeStroops?: number | string;
+  /** Options controlling Horizon 504 timeout recovery polling and status callbacks. */
+  timeoutRecovery?: SubmitWithTimeoutOptions;
 }
 
 /** Result of a fee-bumped sendPayment call — the sponsor still needs to sign and submit this. */
@@ -152,6 +167,8 @@ interface WalletContextState {
   refreshBalances: () => Promise<void>;
   switchAccount: (address: string) => Promise<void>;
   sendPayment?: (opts: PaymentOptions) => Promise<Horizon.HorizonApi.SubmitTransactionResponse | UnsignedFeeBumpResult>;
+  /** Current payment submission lifecycle status (surfaces `'pending_timeout_check'` on Horizon 504). */
+  paymentStatus?: SubmissionStatus;
   /**
    * The network passphrase the connected wallet itself reports, or undefined
    * if not connected or the wallet couldn't answer getNetwork(). Compare
@@ -281,6 +298,7 @@ export function WalletProvider({
   // True only while the mount-time auto-reconnect of a persisted session is
   // in flight (#910).
   const [reconnecting, setReconnecting] = useState(false);
+  const [paymentStatus, setPaymentStatus] = useState<SubmissionStatus>('idle');
 
   // Consecutive connect() failures, used to compute the backoff delay for
   // the *next* attempt. Not component state — it must not trigger a
@@ -707,8 +725,14 @@ export function WalletProvider({
         ? Asset.native()
         : new Asset(opts.asset.code, opts.asset.issuer);
 
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: opts.fee,
+        percentile: opts.feePercentile,
+        maxFeeStroops: opts.maxFeeStroops,
+      });
+
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: activeNetworkPassphrase,
       }).addOperation(
         Operation.payment({
@@ -749,16 +773,31 @@ export function WalletProvider({
         // supplied. Build the unsigned fee-bump wrapper and hand its XDR
         // back to the caller; it's the sponsor's own wallet that needs to
         // sign and submit it from here.
+        const feeBumpMaxFee = await resolveBaseFee(serverRef.current, {
+          fee: opts.maxFee ?? opts.fee,
+          percentile: opts.feePercentile,
+          maxFeeStroops: opts.maxFeeStroops,
+        });
         const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
           opts.sponsor,
-          BASE_FEE,
+          feeBumpMaxFee,
           signedTransaction as import('@stellar/stellar-sdk').Transaction,
           activeNetworkPassphrase
         );
         return { requiresSponsorSignature: true, feeBumpXdr: feeBumpTx.toXDR() };
       }
 
-      const result = await serverRef.current.submitTransaction(signedTransaction);
+      const result = await submitTransactionWithTimeoutRecovery<Horizon.HorizonApi.SubmitTransactionResponse>(
+        serverRef.current,
+        signedTransaction,
+        {
+          ...opts.timeoutRecovery,
+          onStatusChange: (nextStatus, info) => {
+            setPaymentStatus(nextStatus);
+            opts.timeoutRecovery?.onStatusChange?.(nextStatus, info);
+          },
+        }
+      );
 
       await refreshBalances();
       return result;
@@ -870,6 +909,7 @@ export function WalletProvider({
     refreshBalances,
     switchAccount,
     sendPayment: connected ? sendPayment : undefined,
+    paymentStatus,
     walletNetworkPassphrase,
     networkMismatch,
   };

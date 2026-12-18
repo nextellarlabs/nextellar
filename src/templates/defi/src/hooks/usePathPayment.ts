@@ -7,11 +7,15 @@ import {
   TransactionBuilder,
   Operation,
   Networks,
-  BASE_FEE,
   Transaction,
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
 import { decodeResultCodes } from '../lib/stellarResultCodes';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 import {
   DEFAULT_SLIPPAGE_BPS,
   maxSendAmount,
@@ -47,6 +51,12 @@ export type PathPaymentParams = {
   quote: PathQuote;
   /** Tolerated slippage in basis points (100 = 1%). Defaults to 1%. */
   slippageBps?: number;
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
+  fee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops when using Horizon `fee_stats` (default `100_000`). */
+  maxFeeStroops?: number | string;
 };
 
 export type PathPaymentResult = {
@@ -128,7 +138,16 @@ export function usePathPayment(opts?: {
   );
 
   const buildPathPaymentXDR = useCallback(
-    async ({ mode, from, to, quote, slippageBps = DEFAULT_SLIPPAGE_BPS }: PathPaymentParams): Promise<string> => {
+    async ({
+      mode,
+      from,
+      to,
+      quote,
+      slippageBps = DEFAULT_SLIPPAGE_BPS,
+      fee: explicitFee,
+      feePercentile,
+      maxFeeStroops,
+    }: PathPaymentParams): Promise<string> => {
       const destination = to ?? from;
       const path = quote.path.map(toAsset);
 
@@ -154,8 +173,13 @@ export function usePathPayment(opts?: {
 
       try {
         const account = await server.loadAccount(from);
+        const fee = await resolveBaseFee(server, {
+          fee: explicitFee,
+          percentile: feePercentile,
+          maxFeeStroops,
+        });
         const transaction = new TransactionBuilder(account, {
-          fee: BASE_FEE,
+          fee,
           networkPassphrase,
         })
           .addOperation(operation)
@@ -177,14 +201,17 @@ export function usePathPayment(opts?: {
   );
 
   const submitSignedXDR = useCallback(
-    async (signedXdrBase64: string): Promise<PathPaymentResult> => {
+    async (
+      signedXdrBase64: string,
+      submitOpts?: SubmitWithTimeoutOptions,
+    ): Promise<PathPaymentResult> => {
       if (!signedXdrBase64 || typeof signedXdrBase64 !== 'string') {
         return { success: false, error: 'Invalid XDR: must be a non-empty string' };
       }
 
       try {
         const transaction = new Transaction(signedXdrBase64, networkPassphrase);
-        const result = await server.submitTransaction(transaction);
+        const result = await submitTransactionWithTimeoutRecovery(server, transaction, submitOpts);
         return { success: true, txHash: result.hash, raw: result };
       } catch (err: unknown) {
         const errorObj = err as {
@@ -245,3 +272,5 @@ export function usePathPayment(opts?: {
     signAndSubmitWithSecret,
   };
 }
+
+export default usePathPayment;
