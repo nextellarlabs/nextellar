@@ -9,6 +9,10 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ## [Unreleased]
 
+### Fixed
+
+- Updated `useHorizonStreaming` (`default` and `js-template`) to resume reconnects from the last received `paging_token`, clear fallback polling and reconnect timers across transitions and unmounts, guard against repeated `onerror` timer stacking, and mark `streaming` true only after stream open or first message. (#1406)
+
 ### Added
 
 - `full` template now ships the wallet and account components
