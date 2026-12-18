@@ -9,6 +9,10 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ## [Unreleased]
 
+### Fixed
+
+- Updated `HorizonRateLimiter` to parse both delta-seconds and HTTP-date `Retry-After` values safely, extract headers from both Fetch `Headers` and plain Axios-style objects, record requests after completion, and report the true wait time until the sliding window or cooldown clears; updated `docs/horizon-rate-limiter-guide.md`. (#1408)
+
 ### Added
 
 - `full` template now ships the wallet and account components
