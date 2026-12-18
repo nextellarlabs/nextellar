@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- Surfaced `buying_liabilities`, `selling_liabilities`, `liquidity_pool_id`, resolved pool assets, and account base reserve requirements in `useStellarBalances` (`default`, `full`, `defi`, `minimal`, `js-template`, `js-defi`, `js-minimal`), and updated `BalanceDisplay` to show available balances net of selling liabilities/reserves and render liquidity pool shares with their pool assets. (#1409)
 - `full` template now ships the wallet and account components
   (`WalletConnectButton`, `AccountSwitcher`, `NetworkSwitcher`,
   `NetworkMismatchBanner`), the UI utilities (`CopyButton`, `EmptyState`,
