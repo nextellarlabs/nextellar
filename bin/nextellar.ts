@@ -8,7 +8,7 @@ import gradient from "gradient-string";
 import ora from "ora";
 import { scaffold } from "../src/lib/scaffold.js";
 import { upgrade } from "../src/lib/upgrade.js";
-import { runDeploy, type BundleProgress } from "../src/lib/deploy.js";
+import { parseSizeThreshold, runDeploy, type BundleProgress } from "../src/lib/deploy.js";
 import { runClean } from "../src/lib/clean.js";
 import { runConfig, type ConfigAction } from "../src/lib/config-cmd.js";
 import {
@@ -393,8 +393,12 @@ program
   )
   .option(
     "--size-threshold <bytes>",
-    "bundle size threshold in bytes (default: 50MB)",
+    "bundle size threshold in bytes or with a suffix such as 50MB (default: 50MB)",
     "52428800",
+  )
+  .option(
+    "--fail-on-size",
+    "exit non-zero when the bundle exceeds --size-threshold",
   )
   .option("--verbose", "print additional diagnostic output on failure")
   .option("--debug", "alias for --verbose")
@@ -402,6 +406,7 @@ program
     async (cmdOpts: {
       dryRun?: boolean;
       sizeThreshold?: string;
+      failOnSize?: boolean;
       verbose?: boolean;
       debug?: boolean;
     }) => {
@@ -427,12 +432,13 @@ program
 
       try {
         const sizeThreshold = cmdOpts.sizeThreshold
-          ? parseInt(cmdOpts.sizeThreshold, 10)
+          ? parseSizeThreshold(cmdOpts.sizeThreshold)
           : undefined;
         await runDeploy({
           cwd: process.cwd(),
           dryRun: !!cmdOpts.dryRun,
           sizeThreshold,
+          failOnSize: !!cmdOpts.failOnSize,
           onProgress: spinner
             ? (progress: BundleProgress) => {
                 const pct =
@@ -460,9 +466,10 @@ program
 program
   .command("clean")
   .description("Remove .nextellar/build artifacts")
-  .action(async () => {
+  .option("--deploy", "also remove .nextellar/deploy bundles")
+  .action(async (cmdOpts: { deploy?: boolean }) => {
     try {
-      await runClean({ cwd: process.cwd() });
+      await runClean({ cwd: process.cwd(), deploy: !!cmdOpts.deploy });
     } catch (err: any) {
       console.error(`\n❌ Error: ${err?.message || err}`);
       logVerboseError(err);
