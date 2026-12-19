@@ -51,7 +51,20 @@ describe("doctor project-local endpoint detection", () => {
     parent = await fs.mkdtemp(path.join(os.tmpdir(), "nextellar-doctor-"));
     process.chdir(parent);
     logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
-    fetchMock = jest.fn().mockResolvedValue({ ok: true, status: 200 });
+    fetchMock = jest.fn().mockImplementation(async (_url, init) => {
+      if (init?.method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { status: "healthy" },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
     global.fetch = fetchMock as unknown as typeof fetch;
     setCommandRunnerForTest(async () => ({ ok: true, out: "v20.10.0" }));
     setFreeMemoryProviderForTest(() => 4_000_000_000);
