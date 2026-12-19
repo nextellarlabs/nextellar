@@ -19,6 +19,7 @@ import {
 } from "./templates.js";
 import { printError, printWarning } from "./feedback.js";
 import { applyPwaOverlay } from "./pwa.js";
+import { sha256Hex } from "./upgrade-interactive.js";
 import {
   assertPackageManagerMatches,
   detectWorkspace,
@@ -545,7 +546,52 @@ export async function scaffold(
         await replaceInFile(filePath, config);
       }
     }
+    const templateHashes: Record<string, string> = {};
+    const fileHashes: Record<string, string> = {};
 
+    const scanDirectory = async (
+      dir: string,
+      sourceRoot: string,
+      hashes: Record<string, string>,
+    ): Promise<void> => {
+      if (!(await fs.pathExists(dir))) return;
+
+      for (const entry of await fs.readdir(dir)) {
+        const fullPath = path.join(dir, entry);
+        const stat = await fs.stat(fullPath);
+
+        if (stat.isDirectory()) {
+          await scanDirectory(fullPath, sourceRoot, hashes);
+        } else if (stat.isFile()) {
+          const relativePath = path
+            .relative(sourceRoot, fullPath)
+            .split(path.sep)
+            .join("/");
+
+          hashes[relativePath] = sha256Hex(await fs.readFile(fullPath));
+        }
+      }
+    };
+
+    for (const directory of ["hooks", "lib"]) {
+      await scanDirectory(
+        path.join(templateDir, "src", directory),
+        path.join(templateDir, "src"),
+        templateHashes,
+      );
+
+      await scanDirectory(
+        path.join(targetDir, "src", directory),
+        path.join(targetDir, "src"),
+        fileHashes,
+      );
+    }
+
+    const projectConfigPath = path.join(targetDir, ".nextellar/config.json");
+    const projectConfig = await fs.readJson(projectConfigPath);
+    projectConfig.templateHashes = templateHashes;
+    projectConfig.fileHashes = fileHashes;
+    await fs.writeJson(projectConfigPath, projectConfig, { spaces: 2 });
     console.log(`✔️  Scaffolded "${appName}" from template.`);
 
     let registered = false;

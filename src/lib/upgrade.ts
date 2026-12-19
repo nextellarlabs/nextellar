@@ -39,6 +39,7 @@ interface UpgradeOptions {
   interactive?: boolean;
   /** Injectable prompt handler; primarily for tests and custom UIs. */
   prompt?: UpgradePromptHandler;
+  forceOverwrite?: boolean;
 }
 
 /** One template file that differs from the local project (or is missing). */
@@ -47,6 +48,7 @@ interface UpgradeChange {
   projectFile: string;
   templateFile: string;
   status: "added" | "updated";
+  classification: "unchanged" | "safe" | "conflict";
 }
 
 const STELLAR_PKGS = [
@@ -236,6 +238,9 @@ interface InteractiveUpgradeContext {
   nextellarDir: string;
   configPath: string;
   projectConfig: Record<string, unknown>;
+  templateHashes: Record<string, string>;
+  fileHashes: Record<string, string>;
+  forceOverwrite: boolean;
   templateName: string;
   currentVersion: string;
   cliVersion: string;
@@ -262,6 +267,8 @@ async function runInteractiveUpgrade(
     nextellarDir,
     configPath,
     projectConfig,
+    templateHashes,
+    fileHashes,
     templateName,
     currentVersion,
     cliVersion,
@@ -316,6 +323,7 @@ async function runInteractiveUpgrade(
   try {
     for (const change of changes) {
       const relPosix = toPosix(change.file);
+
       const templateBuf = await fs.readFile(change.templateFile);
       const templateHash = sha256Hex(templateBuf);
       const localExists = await fs.pathExists(change.projectFile);
@@ -362,6 +370,8 @@ async function runInteractiveUpgrade(
         }
         await fs.ensureDir(path.dirname(change.projectFile));
         await fs.copyFile(change.templateFile, change.projectFile);
+        templateHashes[relPosix] = templateHash;
+        fileHashes[relPosix] = templateHash;
         if (state.skipped[relPosix] !== undefined) {
           delete state.skipped[relPosix];
         }
@@ -406,6 +416,8 @@ async function runInteractiveUpgrade(
   if (changedSomething) {
     projectConfig.nextellarVersion = cliVersion;
     projectConfig.updatedAt = new Date().toISOString();
+    projectConfig.templateHashes = templateHashes;
+    projectConfig.fileHashes = fileHashes;
     await fs.writeJson(configPath, projectConfig, { spaces: 2 });
   }
   await ctx.persistMigration();
@@ -468,6 +480,18 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     fallbackCreatedAt: configStat.mtime.toISOString(),
   });
   const projectConfig: Record<string, unknown> = { ...migration.config };
+
+  const templateHashes = (
+    projectConfig.templateHashes &&
+    typeof projectConfig.templateHashes === "object"
+      ? projectConfig.templateHashes
+      : {}
+  ) as Record<string, string>;
+  const fileHashes = (
+    projectConfig.fileHashes && typeof projectConfig.fileHashes === "object"
+      ? projectConfig.fileHashes
+      : {}
+  ) as Record<string, string>;
   const templateName = String(projectConfig.template || "default");
   const currentVersion = String(projectConfig.nextellarVersion || "unknown");
   const persistMigration = async () => {
@@ -531,42 +555,79 @@ export async function upgrade(opts: UpgradeOptions = {}) {
   const templateSrc = path.join(templateDir, "src");
   const candidates: string[] = [];
 
-  for (const sub of ["hooks", "lib"]) {
-    const dir = path.join(templateSrc, sub);
-    if (await fs.pathExists(dir)) {
-      const files = await fs.readdir(dir);
-      files.sort();
-      for (const f of files) {
-        const full = path.join(dir, f);
-        const stat = await fs.stat(full);
-        if (stat.isFile()) candidates.push(toPosix(path.join(sub, f)));
+  const collectFiles = async (
+    dir: string,
+    relativeDir: string,
+  ): Promise<void> => {
+    if (!(await fs.pathExists(dir))) return;
+
+    const entries = (await fs.readdir(dir)).sort();
+
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry);
+      const relativePath = path.join(relativeDir, entry);
+      const stat = await fs.stat(fullPath);
+
+      if (stat.isDirectory()) {
+        await collectFiles(fullPath, relativePath);
+      } else if (stat.isFile()) {
+        candidates.push(toPosix(relativePath));
       }
     }
-  }
+  };
 
-  // Compare and collect diffs
+  for (const sub of ["hooks", "lib"]) {
+    await collectFiles(path.join(templateSrc, sub), sub);
+  }
+  // Compare template changes against the original template and generated-file baselines.
   const changes: UpgradeChange[] = [];
   let unchangedCount = 0;
+
   for (const rel of candidates) {
     const templateFile = path.join(templateSrc, rel);
     const projectFile = path.join(cwd, "src", rel);
-    if (!(await fs.pathExists(projectFile))) {
-      changes.push({ file: rel, projectFile, templateFile, status: "added" });
+
+    const templateBuffer = await fs.readFile(templateFile);
+    const templateHash = sha256Hex(templateBuffer);
+    const baselineTemplateHash = templateHashes[rel];
+    const baselineFileHash = fileHashes[rel];
+
+    // No upstream change: preserve the local file.
+    if (baselineTemplateHash && templateHash === baselineTemplateHash) {
+      unchangedCount++;
       continue;
     }
-    // Compare bytes (not decoded text) so any byte-level drift counts, and so
-    // a file whose bytes already match the template is never prompted about.
-    const [a, b] = await Promise.all([
-      fs.readFile(templateFile),
-      fs.readFile(projectFile),
-    ]);
-    if (!a.equals(b)) {
-      changes.push({ file: rel, projectFile, templateFile, status: "updated" });
-    } else {
-      unchangedCount++;
-    }
-  }
 
+    if (!(await fs.pathExists(projectFile))) {
+      changes.push({
+        file: rel,
+        projectFile,
+        templateFile,
+        status: "added",
+        classification: "safe",
+      });
+      continue;
+    }
+
+    const localBuffer = await fs.readFile(projectFile);
+    const localHash = sha256Hex(localBuffer);
+
+    if (localHash === templateHash) {
+      unchangedCount++;
+      continue;
+    }
+
+    const classification =
+      baselineFileHash && localHash === baselineFileHash ? "safe" : "conflict";
+
+    changes.push({
+      file: rel,
+      projectFile,
+      templateFile,
+      status: "updated",
+      classification,
+    });
+  }
   // Compare package.json dependencies for stellar packages
   const projPkgPath = path.join(cwd, "package.json");
   const tplPkgPath = path.join(templateDir, "package.json");
@@ -590,7 +651,6 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       }
     }
   }
-
   if (changes.length === 0 && Object.keys(pkgChanges).length === 0) {
     console.log(pc.green("✔️  No template updates to apply."));
     if (!opts.dryRun && !opts.check) await persistMigration();
@@ -642,6 +702,9 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       nextellarDir,
       configPath,
       projectConfig,
+      templateHashes,
+      fileHashes,
+      forceOverwrite: opts.forceOverwrite ?? false,
       templateName,
       currentVersion,
       cliVersion,
@@ -730,20 +793,33 @@ export async function upgrade(opts: UpgradeOptions = {}) {
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   const backupDir = path.join(nextellarDir, "backups", ts);
   await fs.ensureDir(backupDir);
-
+  const appliedFiles: string[] = [];
   for (const c of changes) {
+    if (c.classification === "conflict" && !opts.forceOverwrite) {
+      console.log(
+        pc.yellow(`Skipped ${c.file} (local modifications detected)`),
+      );
+      continue;
+    }
+
     if (await fs.pathExists(c.projectFile)) {
       const relPath = path.relative(cwd, c.projectFile);
       const destBackup = path.join(backupDir, relPath);
       await fs.ensureDir(path.dirname(destBackup));
       await fs.copyFile(c.projectFile, destBackup);
     }
+
     await fs.copyFile(c.templateFile, c.projectFile);
+
+    templateHashes[c.file] = sha256Hex(await fs.readFile(c.templateFile));
+    fileHashes[c.file] = sha256Hex(await fs.readFile(c.projectFile));
+    appliedFiles.push(c.file);
     console.log(pc.green(`Updated ${c.file}`));
   }
 
   if (Object.keys(pkgChanges).length > 0) {
     const projPkg = await fs.readJson(projPkgPath);
+
     for (const [pkg, v] of Object.entries(pkgChanges)) {
       if (v.to) {
         if (projPkg.dependencies && pkg in projPkg.dependencies)
@@ -753,17 +829,22 @@ export async function upgrade(opts: UpgradeOptions = {}) {
         else if (!projPkg.dependencies) projPkg.dependencies = { [pkg]: v.to };
       }
     }
+
     // Backup package.json
     await fs.copyFile(projPkgPath, path.join(backupDir, "package.json"));
     await fs.writeJson(projPkgPath, projPkg, { spaces: 2 });
     console.log(pc.green("Updated package.json dependencies"));
   }
 
-  // Update config nextellarVersion (only reached when changes were actually applied)
-  // (also persists any legacy-config migration from above)
-  projectConfig.nextellarVersion = cliVersion;
-  projectConfig.updatedAt = new Date().toISOString();
+  if (appliedFiles.length > 0 || Object.keys(pkgChanges).length > 0) {
+    projectConfig.nextellarVersion = cliVersion;
+    projectConfig.updatedAt = new Date().toISOString();
+  }
+
+  projectConfig.templateHashes = templateHashes;
+  projectConfig.fileHashes = fileHashes;
   await fs.writeJson(configPath, projectConfig, { spaces: 2 });
+
   if (migration.migrated) {
     console.log(
       pc.green(
@@ -776,7 +857,7 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     template: templateName,
     fromVersion: currentVersion,
     toVersion: cliVersion,
-    filesChanged: changes.map((c) => c.file),
+    filesChanged: appliedFiles,
     packagesChanged: pkgChanges,
     backupDir: path.relative(cwd, backupDir),
   });
