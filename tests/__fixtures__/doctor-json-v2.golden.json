@@ -60,7 +60,7 @@
       "required": false,
       "ok": true,
       "detail": "stellar-cli 20.0.0",
-      "fix": "Install: cargo install stellar-cli"
+      "fix": "Install: cargo install --locked stellar-cli"
     },
     {
       "id": "wasm32",
