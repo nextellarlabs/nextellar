@@ -23,11 +23,19 @@ export type CheckResult = {
   link?: string;
 };
 
+export type FixResult = {
+  id: string;
+  command: string;
+  success: boolean;
+  stderr: string;
+};
+
 export type DoctorOutput = {
   schemaVersion: number;
   horizonUrl: string;
   sorobanUrl: string;
   checks: CheckResult[];
+  fixes: FixResult[];
   passed: number;
   failed: number;
   requiredFailures: number;
@@ -669,7 +677,8 @@ async function checkStellarToml(): Promise<CheckResult> {
 }
 
 // v2 adds the resolved `horizonUrl` and `sorobanUrl` top-level fields (#668).
-export const DOCTOR_JSON_SCHEMA_VERSION = 2;
+// v3 adds the `fixes` array reporting what `--fix` attempted (#1373).
+export const DOCTOR_JSON_SCHEMA_VERSION = 3;
 
 export type DoctorOptions = {
   json?: boolean;
@@ -677,6 +686,53 @@ export type DoctorOptions = {
   horizonUrl?: string;
   sorobanUrl?: string;
 };
+
+type FixExecutor = typeof exec;
+
+let fixExecutor: FixExecutor = exec;
+
+/**
+ * Test-only seam (#1373): substitutes how fix commands are executed, so
+ * tests can simulate a fix succeeding/failing without running a real
+ * `npm install -g ...`. Pass `undefined` to restore the real executor.
+ */
+export function setFixExecutorForTest(executor: FixExecutor | undefined): void {
+  fixExecutor = executor ?? exec;
+}
+
+const MAX_STDERR_SUMMARY = 500;
+
+function summarizeStderr(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  return text.length > MAX_STDERR_SUMMARY
+    ? `${text.slice(0, MAX_STDERR_SUMMARY - 1)}…`
+    : text;
+}
+
+/**
+ * Run a fix command for --json mode: no console output (stdout must stay
+ * a single JSON document) and never throws; the outcome is returned.
+ */
+async function runFixForJson(check: CheckResult): Promise<FixResult> {
+  const command = check.fixCommand as string;
+  try {
+    const { stderr } = await fixExecutor(command, { timeout: 120000 });
+    return {
+      id: check.id,
+      command,
+      success: true,
+      stderr: summarizeStderr(stderr),
+    };
+  } catch (err: any) {
+    return {
+      id: check.id,
+      command,
+      success: false,
+      stderr:
+        summarizeStderr(err?.stderr) || summarizeStderr(err?.message || err),
+    };
+  }
+}
 
 /**
  * Apply a fix command for a failed check.
@@ -692,7 +748,7 @@ async function applyFix(check: CheckResult): Promise<boolean> {
   );
 
   try {
-    const { stdout, stderr } = await exec(check.fixCommand, {
+    const { stdout, stderr } = await fixExecutor(check.fixCommand, {
       timeout: 120000,
     });
     if (stdout) console.log(stdout);
@@ -720,22 +776,26 @@ export async function runDoctor(opts?: DoctorOptions) {
     opts?.sorobanUrl,
   );
 
-  let checks = await Promise.all([
-    checkNode(),
-    checkNpm(),
-    checkYarn(),
-    checkPnpm(),
-    checkGit(),
-    checkRustc(),
-    checkStellarCli(),
-    checkWasmTarget(),
-    checkWalletAdapterSdks(),
-    checkSorobanCompat(),
-    checkHorizon(horizonUrl),
-    checkSoroban(sorobanUrl),
-    checkDisk(),
-    checkStellarToml(),
-  ]);
+  const runChecks = () =>
+    Promise.all([
+      checkNode(),
+      checkNpm(),
+      checkYarn(),
+      checkPnpm(),
+      checkGit(),
+      checkRustc(),
+      checkStellarCli(),
+      checkWasmTarget(),
+      checkWalletAdapterSdks(),
+      checkSorobanCompat(),
+      checkHorizon(horizonUrl),
+      checkSoroban(sorobanUrl),
+      checkDisk(),
+      checkStellarToml(),
+    ]);
+
+  let checks = await runChecks();
+  const fixes: FixResult[] = [];
 
   // If --fix is enabled and not in JSON mode, offer to fix safe failures
   if (fix && !json) {
@@ -772,24 +832,21 @@ export async function runDoctor(opts?: DoctorOptions) {
             ),
           );
           // Re-run all checks to verify fixes
-          checks = await Promise.all([
-            checkNode(),
-            checkNpm(),
-            checkYarn(),
-            checkPnpm(),
-            checkGit(),
-            checkRustc(),
-            checkStellarCli(),
-            checkWasmTarget(),
-            checkWalletAdapterSdks(),
-            checkSorobanCompat(),
-            checkHorizon(horizonUrl),
-            checkSoroban(sorobanUrl),
-            checkDisk(),
-            checkStellarToml(),
-          ]);
+          checks = await runChecks();
         }
       }
+    }
+  }
+
+  // --fix with --json: there is no TTY to prompt on (and a prompt would
+  // corrupt the JSON on stdout), so the explicit flag is treated as consent
+  // to apply the same safe fixes, and each attempt is reported in `fixes`.
+  if (fix && json) {
+    for (const check of checks.filter((c) => !c.ok && isSafeFix(c))) {
+      fixes.push(await runFixForJson(check));
+    }
+    if (fixes.some((f) => f.success)) {
+      checks = await runChecks();
     }
   }
 
@@ -803,10 +860,12 @@ export async function runDoctor(opts?: DoctorOptions) {
       horizonUrl,
       sorobanUrl,
       // fixCommand is an internal detail used to drive `--fix`'s prompt/exec
-      // flow; it's not part of the public --json schema, so strip it here.
+      // flow; it's not part of the public --json schema, so strip it here
+      // (the attempted command is reported in `fixes` instead).
       checks: checks.map(
         ({ fixCommand: _fixCommand, ...publicCheck }) => publicCheck,
       ),
+      fixes,
       passed,
       failed,
       requiredFailures,

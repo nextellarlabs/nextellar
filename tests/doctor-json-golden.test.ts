@@ -1,11 +1,11 @@
 /**
- * Golden test for `nextellar doctor --json` (schema v2).
+ * Golden test for `nextellar doctor --json` (schema v3).
  *
  * Unlike doctor-json.test.ts (which asserts the *shape* — field names and
  * types — of whatever the current environment produces), this test pins
  * down the *exact* output for a fully deterministic, healthy toolchain and
  * diffs it byte-for-byte against a checked-in fixture
- * (tests/__fixtures__/doctor-json-v2.golden.json).
+ * (tests/__fixtures__/doctor-json-v3.golden.json).
  *
  * Every check that would otherwise depend on the host machine (subprocess
  * version checks, free RAM, network reachability) is stubbed via the
@@ -16,13 +16,13 @@
  * If `runDoctor`'s JSON output ever changes — a field renamed, added,
  * removed, or reordered, a value's formatting changed, etc. — this test
  * fails until the fixture is deliberately updated. That forced review step
- * is the point: it stops the documented v2 consumer contract
+ * is the point: it stops the documented v3 consumer contract
  * (docs/doctor-json.md) from drifting out from under CI consumers silently.
  *
  * Updating the fixture on a deliberate, intentional change:
  *   1. Update src/lib/doctor.ts and docs/doctor-json.md together.
  *   2. Run `UPDATE_DOCTOR_GOLDEN=1 npx jest tests/doctor-json-golden.test.ts`
- *      to regenerate tests/__fixtures__/doctor-json-v2.golden.json from the
+ *      to regenerate tests/__fixtures__/doctor-json-v3.golden.json from the
  *      new output, then inspect the diff before committing it.
  *   3. If the shape changed in a breaking way, bump DOCTOR_JSON_SCHEMA_VERSION
  *      in src/lib/doctor.ts per the versioning policy in docs/doctor-json.md.
@@ -42,7 +42,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = path.join(
   __dirname,
   "__fixtures__",
-  "doctor-json-v2.golden.json",
+  "doctor-json-v3.golden.json",
 );
 
 // A fully healthy, deterministic toolchain — every check must resolve to a
@@ -66,7 +66,7 @@ function healthyRunner(): CommandRunner {
     HEALTHY[cmd] ?? { ok: false, out: "command not found" };
 }
 
-describe("doctor --json golden output (schema v2)", () => {
+describe("doctor --json golden output (schema v3)", () => {
   const originalFetch = global.fetch;
   const originalLog = console.log;
   let actual: unknown;
@@ -114,8 +114,8 @@ describe("doctor --json golden output (schema v2)", () => {
     expect(actual).toEqual(golden);
   });
 
-  it("fixture itself is schema v2", () => {
+  it("fixture itself is schema v3", () => {
     const golden = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
-    expect(golden.schemaVersion).toBe(2);
+    expect(golden.schemaVersion).toBe(3);
   });
 });
