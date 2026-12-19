@@ -29,7 +29,7 @@ describe("doctor --json output shape", () => {
 
   it("has schemaVersion equal to DOCTOR_JSON_SCHEMA_VERSION", () => {
     expect(output.schemaVersion).toBe(DOCTOR_JSON_SCHEMA_VERSION);
-    expect(output.schemaVersion).toBe(2);
+    expect(output.schemaVersion).toBe(3);
   });
 
   it("has top-level summary fields with correct types", () => {
@@ -71,6 +71,7 @@ describe("doctor --json output shape", () => {
     expect(keys).toEqual([
       "checks",
       "failed",
+      "fixes",
       "horizonUrl",
       "passed",
       "requiredFailures",
@@ -94,6 +95,10 @@ describe("doctor --json output shape", () => {
         expect(allowed.has(key)).toBe(true);
       }
     }
+  });
+
+  it("has an empty fixes array when --fix is not requested", () => {
+    expect(output.fixes).toEqual([]);
   });
 
   it("passed + failed equals checks.length", () => {
