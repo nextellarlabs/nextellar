@@ -355,6 +355,11 @@ program
   )
   .option("--yes", "Apply changes without prompting", false)
   .option(
+    "--force-overwrite",
+    "Allow overwriting files with local modifications",
+    false,
+  )
+  .option(
     "-i, --interactive",
     "Review each changed file individually (apply/skip/quit)",
     false,
@@ -373,6 +378,7 @@ program
         yes: !!merged.yes,
         check: options.check,
         diff: options.diff,
+        forceOverwrite: options.forceOverwrite,
         interactive: options.interactive,
       });
     } catch (err: any) {
