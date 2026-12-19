@@ -503,20 +503,27 @@ async function checkSorobanCompat(): Promise<CheckResult> {
 }
 
 async function checkHorizon(horizonUrl: string): Promise<CheckResult> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(horizonUrl, {
-      method: "HEAD",
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  const probe = async (method: "HEAD" | "GET") =>
+    fetch(horizonUrl, {
+      method,
       signal: controller.signal,
     });
-    clearTimeout(timeout);
+
+  try {
+    let method: "HEAD" | "GET" = "HEAD";
+    let res = await probe("HEAD");
+    if (res.status === 405 || res.status === 501) {
+      method = "GET";
+      res = await probe("GET");
+    }
     return {
       id: "horizon",
       name: "Horizon API",
       required: true,
       ok: res.ok,
-      detail: `${horizonUrl} (${res.status})`,
+      detail: `${horizonUrl} (${res.status}, ${method})`,
       fix: "Check network or use --horizon-url to override",
       link: horizonUrl,
     };
@@ -530,31 +537,58 @@ async function checkHorizon(horizonUrl: string): Promise<CheckResult> {
       fix: `Ensure network access to ${safeHost(horizonUrl)}`,
       link: horizonUrl,
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 async function checkSoroban(sorobanUrl: string): Promise<CheckResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(sorobanUrl, {
       method: "POST",
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
-        method: "status",
+        method: "getHealth",
         params: [],
       }),
       headers: { "content-type": "application/json" },
       signal: controller.signal,
     });
-    clearTimeout(timeout);
+
+    let payload: {
+      error?: { message?: string };
+      result?: { status?: string };
+    } = {};
+    try {
+      payload = (await res.json()) as typeof payload;
+    } catch {
+      payload = {};
+    }
+
+    if (payload.error?.message) {
+      return {
+        id: "soroban",
+        name: "Soroban RPC",
+        required: false,
+        ok: false,
+        detail: payload.error.message,
+        fix: "Check network or use --soroban-url to override",
+        link: sorobanUrl,
+      };
+    }
+
+    const healthy = res.ok && payload.result?.status === "healthy";
     return {
       id: "soroban",
       name: "Soroban RPC",
       required: false,
-      ok: res.ok,
-      detail: `${sorobanUrl} (${res.status})`,
+      ok: healthy,
+      detail: healthy
+        ? `${sorobanUrl} (${res.status})`
+        : `${sorobanUrl} (${res.status}${payload.result?.status ? `, ${payload.result.status}` : ""})`,
       fix: "Check network or use --soroban-url to override",
       link: sorobanUrl,
     };
@@ -568,6 +602,8 @@ async function checkSoroban(sorobanUrl: string): Promise<CheckResult> {
       fix: `Ensure network access to ${safeHost(sorobanUrl)}`,
       link: sorobanUrl,
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

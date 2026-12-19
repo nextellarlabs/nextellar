@@ -47,9 +47,20 @@ describe("doctor", () => {
     // see doctor.ts's checkHorizon/checkSoroban), but a real network call
     // must never happen during this test run regardless, so this stub
     // always resolves ok.
-    global.fetch = jest
-      .fn()
-      .mockResolvedValue({ ok: true, status: 200 }) as unknown as typeof fetch;
+    global.fetch = jest.fn().mockImplementation(async (_url, init) => {
+      if (init?.method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { status: "healthy" },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as unknown as typeof fetch;
     // checkDisk reads real free memory otherwise, which makes it depend on
     // whatever else is running on the test machine — default to a healthy
     // 4GB so exit-code tests aren't at the mercy of real memory pressure.
