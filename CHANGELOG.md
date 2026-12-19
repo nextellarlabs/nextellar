@@ -11,6 +11,11 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Added
 
+- `nextellar add wallet-adapter <name>` generates a custom wallet adapter
+  (`src/lib/wallets/<name>-module.ts` plus a test stub) and registers it in
+  `src/lib/stellar-wallet-kit.ts`. Names are normalized to kebab-case and
+  built-in wallet names are rejected; existing files are only overwritten with
+  `--force`, and `--dry-run` previews the result. (#1481)
 - `full` template now ships the wallet and account components
   (`WalletConnectButton`, `AccountSwitcher`, `NetworkSwitcher`,
   `NetworkMismatchBanner`), the UI utilities (`CopyButton`, `EmptyState`,
