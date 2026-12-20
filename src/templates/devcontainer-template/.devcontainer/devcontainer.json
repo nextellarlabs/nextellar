@@ -1,0 +1,27 @@
+{
+  "name": "Nextellar App Dev Container",
+  "dockerComposeFile": "../docker-compose.local-stellar.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/app",
+  "features": {
+    "ghcr.io/devcontainers/features/rust:1": {
+      "version": "stable"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "rust-lang.rust-analyzer",
+        "stellar.soroban-vscode"
+      ],
+      "settings": {
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "esbenp.prettier-vscode"
+      }
+    }
+  },
+  "forwardPorts": [3000, 8000, 8001],
+  "postCreateCommand": "npm install && cargo install --locked stellar-cli"
+}

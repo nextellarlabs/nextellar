@@ -10,10 +10,12 @@ import {
   Asset,
   Memo,
   BASE_FEE,
-  Transaction
+  Transaction,
+  StrKey,
+  MuxedAccount
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
-import { decodeResultCodes } from '../lib/stellarResultCodes';
+import { classifyHorizonError, toThrowableHorizonError } from '../lib/horizon-errors';
 
 /**
  * Payment parameters for building transactions
@@ -141,10 +143,21 @@ export function useStellarPayment(
   }, [network]);
 
   /**
-   * Validate Stellar address format
+   * Validate Stellar address format (supports G... ed25519 public keys and M... SEP-23 muxed accounts)
    */
   const isValidAddress = useCallback((address: string): boolean => {
-    return address.length === 56 && address.startsWith('G');
+    if (!address || typeof address !== 'string') return false;
+    if (address.length === 56 && address.startsWith('G')) {
+      return typeof StrKey?.isValidEd25519PublicKey === 'function'
+        ? StrKey.isValidEd25519PublicKey(address)
+        : true;
+    }
+    if (address.length === 69 && address.startsWith('M')) {
+      return typeof StrKey?.isValidMed25519PublicKey === 'function'
+        ? StrKey.isValidMed25519PublicKey(address)
+        : false;
+    }
+    return false;
   }, []);
 
   /**
@@ -183,7 +196,18 @@ export function useStellarPayment(
     if (!isValidAmount(params.amount)) {
       throw new Error('Invalid amount: must be positive number within Stellar limits');
     }
-    if (params.from === params.to) {
+    const recipientBase =
+      params.to.startsWith('M') && typeof MuxedAccount?.fromAddress === 'function'
+        ? (() => {
+            try {
+              return MuxedAccount.fromAddress(params.to, '0').baseAccount().accountId();
+            } catch {
+              return params.to;
+            }
+          })()
+        : params.to;
+
+    if (params.from === params.to || params.from === recipientBase) {
       throw new Error('Sender and recipient cannot be the same address');
     }
     if (params.asset && params.asset !== 'XLM') {
@@ -248,20 +272,9 @@ export function useStellarPayment(
       // Return unsigned XDR
       return transaction.toXDR();
     } catch (err: unknown) {
-      const errorObj = err as { response?: { status?: number }; message?: string };
-      // Handle specific Horizon errors
-      if (errorObj?.response?.status === 404) {
-        throw new Error(`Account ${params.from} not found. Account may need funding.`);
-      }
-      if (errorObj?.response?.status && errorObj.response.status >= 500) {
-        throw new Error(`Horizon server error: ${errorObj.message || 'Network unavailable'}`);
-      }
-      if (errorObj?.response?.status && errorObj.response.status >= 400) {
-        throw new Error(`Invalid request: ${errorObj.message || 'Bad request to Horizon'}`);
-      }
-      
-      // Re-throw validation and other errors
-      throw err instanceof Error ? err : new Error('Failed to build payment transaction');
+      const horizonError = classifyHorizonError(err, { context: 'build', accountId: params.from });
+      // Re-throw validation and other errors unchanged
+      throw toThrowableHorizonError(err, horizonError, 'Failed to build payment transaction');
     }
   }, [serverRef, validatePaymentParams, getNetworkPassphrase]);
 
@@ -299,29 +312,18 @@ export function useStellarPayment(
         raw: result
       };
     } catch (err: unknown) {
-      const errorObj = err as { response?: { status?: number; data?: { extras?: { result_codes?: { transaction?: string; operations?: string[] } } } }; message?: string };
       console.error('Transaction submission failed:', err);
-      
-      // Handle specific submission errors
-      let errorMessage = 'Transaction failed';
-      let resultCodes: PaymentResult['resultCodes'];
-      if (errorObj?.response?.data?.extras?.result_codes) {
-        const codes = errorObj.response.data.extras.result_codes;
-        resultCodes = codes;
-        errorMessage = decodeResultCodes(codes).reason;
-      } else if (errorObj?.response?.status === 400) {
-        errorMessage = 'Invalid transaction format or content';
-      } else if (errorObj?.response?.status && errorObj.response.status >= 500) {
-        errorMessage = 'Horizon server error during submission';
-      } else if (errorObj?.message) {
-        errorMessage = errorObj.message;
-      }
+
+      const horizonError = classifyHorizonError(err, {
+        context: 'submit',
+        fallbackMessage: 'Transaction failed'
+      });
 
       return {
         success: false,
-        error: errorMessage,
-        raw: errorObj?.response?.data,
-        resultCodes
+        error: horizonError.userMessage,
+        raw: horizonError.raw,
+        resultCodes: horizonError.resultCodes
       };
     }
   }, [serverRef, getNetworkPassphrase]);

@@ -34,11 +34,27 @@ const config: StorybookConfig = {
             dirname,
             "./mocks/useStellarBalances.ts"
           ),
+          "../hooks/useClaimableBalanceList": path.resolve(
+            dirname,
+            "./mocks/useClaimableBalanceList.ts"
+          ),
           // Storybook-only mock so ContractCallForm stories simulate and
           // build contract calls without reaching a live Soroban RPC.
           "../hooks/useSorobanContract": path.resolve(
             dirname,
             "./mocks/useSorobanContract.ts"
+          ),
+          // Storybook-only mock so LiquidityPoolCard stories render pool data
+          // without performing a live Horizon RPC call.
+          "../hooks/useLiquidityPoolData": path.resolve(
+            dirname,
+            "./mocks/useLiquidityPoolData.ts"
+          ),
+          // Storybook-only mock so SignerManager stories render account
+          // signers and thresholds without performing a live Horizon call.
+          "../hooks/useSignerAccount": path.resolve(
+            dirname,
+            "./mocks/useSignerAccount.ts"
           ),
         },
       },

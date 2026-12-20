@@ -51,7 +51,7 @@ export function useOfferBook(
     const toAssetParams = (asset: Asset) =>
         asset === 'XLM'
             ? { asset_type: 'native' }
-            : { asset_type: 'credit_alphanum4', asset_code: asset.code, asset_issuer: asset.issuer }
+            : { asset_type: asset.code.length <= 4 ? 'credit_alphanum4' : 'credit_alphanum12', asset_code: asset.code, asset_issuer: asset.issuer }
 
     const fetchOrderbook = useCallback(async () => {
         setLoading(true)

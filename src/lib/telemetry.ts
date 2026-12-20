@@ -1,10 +1,15 @@
-import os from "os";
 import path from "path";
 import fs from "fs-extra";
 import crypto from "crypto";
+import { getNextellarHomeStateDir } from "./nextellar-home.js";
 
-const NEXTELLAR_DIR = path.join(os.homedir(), ".nextellar");
-const CONFIG_PATH = path.join(NEXTELLAR_DIR, "config.json");
+// Computed lazily (a function, not a module-load-time constant) so a test
+// can set NEXTELLAR_HOME_OVERRIDE after this module has already been
+// imported, matching updateNotifier.ts's pattern.
+function getConfigPath(): string {
+  return path.join(getNextellarHomeStateDir(), "config.json");
+}
+
 const DEFAULT_ENDPOINT = "https://nextellar.dev/api/telemetry";
 
 interface TelemetryConfig {
@@ -78,8 +83,16 @@ function sanitizeProperties(
 const TELEMETRY_TIMEOUT_MS = 3000;
 const pendingTelemetryRequests = new Set<Promise<void>>();
 
-export function isTelemetryDisabledByEnv(): boolean {
-  const value = process.env.NEXTELLAR_TELEMETRY_DISABLED;
+/**
+ * Parses an environment variable's string value as a boolean flag, treating
+ * "1", "true", "yes", or "on" (case-insensitive) as truthy and everything
+ * else — including "0", "false", "no", "off", and unset/empty — as falsy.
+ *
+ * Shared so every env-var "disable this feature" flag in the CLI agrees on
+ * the same spellings; see isTelemetryDisabledByEnv below and
+ * NEXTELLAR_NO_UPDATE_NOTIFIER in updateNotifier.ts.
+ */
+export function isTruthyEnvFlag(value: string | undefined): boolean {
   if (!value) {
     return false;
   }
@@ -87,12 +100,17 @@ export function isTelemetryDisabledByEnv(): boolean {
   return /^(1|true|yes|on)$/i.test(value.trim());
 }
 
+export function isTelemetryDisabledByEnv(): boolean {
+  return isTruthyEnvFlag(process.env.NEXTELLAR_TELEMETRY_DISABLED);
+}
+
 export async function readTelemetryConfig(): Promise<TelemetryConfig> {
   try {
-    if (!(await fs.pathExists(CONFIG_PATH))) {
+    const configPath = getConfigPath();
+    if (!(await fs.pathExists(configPath))) {
       return {};
     }
-    const raw = await fs.readJson(CONFIG_PATH);
+    const raw = await fs.readJson(configPath);
     if (!raw || typeof raw !== "object") {
       return {};
     }
@@ -105,8 +123,9 @@ export async function readTelemetryConfig(): Promise<TelemetryConfig> {
 
 async function writeTelemetryConfig(config: TelemetryConfig): Promise<void> {
   try {
-    await fs.ensureDir(NEXTELLAR_DIR);
-    await fs.writeJson(CONFIG_PATH, config, { spaces: 2 });
+    const configPath = getConfigPath();
+    await fs.ensureDir(path.dirname(configPath));
+    await fs.writeJson(configPath, config, { spaces: 2 });
   } catch {
     // Silent failure by design.
   }
@@ -152,12 +171,14 @@ export async function maybeShowTelemetryNotice(options?: {
   }
 
   console.log(
-    "\nNextellar collects anonymous usage data (CLI version, OS, template selection, package manager) to improve the tool."
+    "\nNextellar collects anonymous usage data (CLI version, OS, template selection, package manager) to improve the tool.",
   );
   console.log(
-    "You can disable telemetry at any time using `nextellar telemetry disable`, --no-telemetry, or NEXTELLAR_TELEMETRY_DISABLED=1"
+    "You can disable telemetry at any time using `nextellar telemetry disable`, --no-telemetry, or NEXTELLAR_TELEMETRY_DISABLED=1",
   );
-  console.log("Learn more: docs/telemetry.md or https://nextellar.dev/telemetry\n");
+  console.log(
+    "Learn more: docs/telemetry.md or https://nextellar.dev/telemetry\n",
+  );
 
   await writeTelemetryConfig({
     ...config,
@@ -280,4 +301,13 @@ export async function trackScaffoldEvent(
   });
 }
 
-export const telemetryConfigPath = CONFIG_PATH;
+/**
+ * The telemetry config file path, resolved against the current
+ * NEXTELLAR_HOME_OVERRIDE (or the real home directory) at call time. A
+ * function rather than a static export so `nextellar telemetry status`
+ * always reports where the CLI will actually read/write, even if the
+ * override changes after this module is imported.
+ */
+export function getTelemetryConfigPath(): string {
+  return getConfigPath();
+}

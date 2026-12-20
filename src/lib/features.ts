@@ -19,6 +19,21 @@ export interface FeatureDef {
   kind?: FeatureKind;
 }
 
+/** Imported by the default template's Horizon hooks. */
+/** Files hooks import that do not themselves identify a feature. */
+export const SUPPORT_FILES = [
+  "lib/horizon-errors.ts",
+  "lib/stellarResultCodes.ts",
+  "lib/horizonProxy.ts",
+  "contexts/NetworkStatusContext.ts",
+];
+
+export const HORIZON_ERROR_LIBS = [
+  "lib/horizon-errors.ts",
+  "lib/stellarResultCodes.ts",
+  "lib/horizonProxy.ts",
+];
+
 const FEATURES: Record<string, FeatureDef> = {
   wallet: {
     id: "wallet",
@@ -29,6 +44,8 @@ const FEATURES: Record<string, FeatureDef> = {
       "components/WalletConnectButton.tsx",
       "lib/stellar-wallet-kit.ts",
       "hooks/useStellarWallet.ts",
+      "lib/memo.ts",
+      ...HORIZON_ERROR_LIBS,
     ],
     dependsOn: [],
     npmDependencies: [
@@ -39,42 +56,63 @@ const FEATURES: Record<string, FeatureDef> = {
   balances: {
     id: "balances",
     description: "Account balances: useStellarBalances hook",
-    files: ["hooks/useStellarBalances.ts"],
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useStellarBalances.ts",
+      ...HORIZON_ERROR_LIBS,
+    ],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@stellar/stellar-sdk"],
+  },
+  "account-details": {
+    id: "account-details",
+    description: "Account details: useStellarAccount hook",
+    files: ["hooks/useStellarAccount.ts"],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   payments: {
     id: "payments",
     description: "Send payments: useStellarPayment hook",
-    files: ["hooks/useStellarPayment.ts"],
+    files: ["hooks/useStellarPayment.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   history: {
     id: "history",
     description: "Transaction history: useTransactionHistory hook",
-    files: ["hooks/useTransactionHistory.ts"],
+    files: ["hooks/useTransactionHistory.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: [],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   trustlines: {
     id: "trustlines",
     description: "Trust lines: useTrustlines hook",
-    files: ["hooks/useTrustlines.ts"],
+    files: ["hooks/useTrustlines.ts", ...HORIZON_ERROR_LIBS],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   defi: {
     id: "defi",
     description: "DEX / order book: useOfferBook and useTrustlines",
-    files: ["hooks/useOfferBook.ts", "hooks/useTrustlines.ts"],
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useOfferBook.ts",
+      "hooks/useTrustlines.ts",
+      ...HORIZON_ERROR_LIBS,
+    ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
   contracts: {
     id: "contracts",
-    description: "Soroban contracts: useSorobanContract, useSorobanEvents",
-    files: ["hooks/useSorobanContract.ts", "hooks/useSorobanEvents.ts"],
+    description: "Soroban contracts: useSorobanContract, useSorobanEvents, useContractStorage",
+    files: [
+      "contexts/NetworkStatusContext.ts",
+      "hooks/useSorobanContract.ts",
+      "hooks/useSorobanEvents.ts",
+      "hooks/useContractStorage.ts",
+    ],
     dependsOn: ["wallet"],
     npmDependencies: ["@stellar/stellar-sdk"],
   },
@@ -85,6 +123,44 @@ const FEATURES: Record<string, FeatureDef> = {
     files: ["hooks/useContractEventHistory.ts"],
     dependsOn: ["contracts"],
     npmDependencies: ["@stellar/stellar-sdk"],
+  },
+  multisig: {
+    id: "multisig",
+    description:
+      "Multisig transaction builder: useMultisigTransaction hook (collect co-signer signatures until an account's signing threshold is met)",
+    // useMultisigTransaction imports lib/multisig.ts directly, which no
+    // other feature ships, so it must be bundled here rather than left to
+    // a dependsOn.
+    files: ["hooks/useMultisigTransaction.ts", "lib/multisig.ts"],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@stellar/stellar-sdk"],
+  },
+  "ledger-wallet": {
+    id: "ledger-wallet",
+    description:
+      "Ledger hardware wallet adapter for stellar-wallet-kit (lib/wallets/ledger-module.ts)",
+    // lib/stellar-wallet-kit.ts (shipped by "wallet") imports this module
+    // unconditionally, but "wallet"'s own files list predates the
+    // wallets/ subdirectory and never copies it. A project scaffolded
+    // from an older template, or one that added "wallet" before this
+    // feature existed, is missing this file even though its code already
+    // references it. This feature backfills exactly that file.
+    files: ["lib/wallets/ledger-module.ts"],
+    dependsOn: ["wallet"],
+    npmDependencies: [
+      "@stellar/stellar-sdk",
+      "@creit.tech/stellar-wallets-kit",
+    ],
+  },
+  walletconnect: {
+    id: "walletconnect",
+    description:
+      "WalletConnect adapter for stellar-wallet-kit (lib/wallets/walletconnect-module.ts)",
+    // Same backfill rationale as "ledger-wallet" above: stellar-wallet-kit.ts
+    // already imports this module, "wallet" never ships it.
+    files: ["lib/wallets/walletconnect-module.ts"],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@creit.tech/stellar-wallets-kit"],
   },
 
   // UI components. Each one is addable on its own so a project can pull in a
@@ -108,8 +184,15 @@ const FEATURES: Record<string, FeatureDef> = {
   },
   "send-form": {
     id: "send-form",
-    description: "SendForm component (renders useStellarPayment)",
-    files: ["components/SendForm.tsx"],
+    description:
+      "SendForm component (renders useStellarPayment; memo types and SEP-2 federation addresses)",
+    files: [
+      "lib/memo.ts",
+      "lib/sep1.ts",
+      "lib/sep2.ts",
+      "hooks/useFederationLookup.ts",
+      "components/SendForm.tsx",
+    ],
     dependsOn: ["payments"],
     npmDependencies: [],
     kind: "component",
@@ -118,9 +201,10 @@ const FEATURES: Record<string, FeatureDef> = {
     id: "receive-form",
     description:
       "ReceiveForm component (QR code + address display for incoming payments)",
-    files: ["components/ReceiveForm.tsx"],
+    // QR codes are rendered by the dependency-free lib/qr.ts (#662).
+    files: ["lib/sep7.ts", "lib/qr.ts", "components/ReceiveForm.tsx"],
     dependsOn: ["wallet"],
-    npmDependencies: ["qrcode"],
+    npmDependencies: [],
     kind: "component",
   },
   "transaction-list": {
@@ -130,6 +214,43 @@ const FEATURES: Record<string, FeatureDef> = {
     dependsOn: ["wallet", "history"],
     npmDependencies: [],
     kind: "component",
+  },
+  "network-mismatch-banner": {
+    id: "network-mismatch-banner",
+    description:
+      "NetworkMismatchBanner component (warns when the connected wallet's network differs from the app's configured network)",
+    files: ["components/NetworkMismatchBanner.tsx"],
+    dependsOn: ["wallet"],
+    npmDependencies: [],
+    kind: "component",
+  },
+  "sep24-interactive": {
+    id: "sep24-interactive",
+    description:
+      "SEP-24 interactive deposit/withdrawal: Sep24InteractiveFrame component + useSep24Interactive hook",
+    // Both the hook and the component import lib/sep24.ts directly, and
+    // sep24.ts itself imports lib/sep1.ts (for fetchStellarToml) — neither
+    // is shipped by any other feature, so both are bundled here.
+    files: [
+      "hooks/useSep24Interactive.ts",
+      "components/Sep24InteractiveFrame.tsx",
+      "lib/sep24.ts",
+      "lib/sep1.ts",
+    ],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@stellar/stellar-sdk"],
+    kind: "component",
+  },
+  "sep10-auth": {
+    id: "sep10-auth",
+    description:
+      "SEP-10 web authentication: useSep10Auth hook (challenge, verification, wallet signing, cached JWT)",
+    // The hook imports lib/sep10.ts (protocol steps) and lib/storage.ts (JWT
+    // cache). The wallet feature doesn't list storage.ts, so it ships here too.
+    files: ["hooks/useSep10Auth.ts", "lib/sep10.ts", "lib/storage.ts"],
+    dependsOn: ["wallet"],
+    npmDependencies: ["@stellar/stellar-sdk"],
+    kind: "hook",
   },
   "contract-call": {
     id: "contract-call",
@@ -157,6 +278,7 @@ const FEATURES: Record<string, FeatureDef> = {
     dependsOn: [
       "wallet",
       "network-switcher",
+      "network-mismatch-banner",
       "balance-display",
       "send-form",
       "receive-form",

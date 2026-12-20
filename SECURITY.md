@@ -27,6 +27,13 @@ We follow [npm audit severity classifications](https://docs.npmjs.com/about-audi
 
 ### Severity Gates
 
+The gate applies to **production dependencies** (`npm audit --omit=dev`):
+the packages an installed `nextellar` CLI actually loads. Dev-only tooling
+(test runners, the wallet-kit used to test templates, etc.) never ships to
+users or into scaffolded apps; its findings are still reported in CI and via
+`npm run audit:all`, but do not block merges. Scaffolded apps declare their
+own dependencies in each template's `package.json`.
+
 **CI/CD Build Status:**
 
 - ✅ **PASS** - 0 critical, 0 high vulnerabilities
@@ -241,6 +248,23 @@ Beyond dependency management:
 6. **Dependencies** - Minimize external dependencies
 7. **Pinning** - Use exact versions for production
 
+## Reviewed Components
+
+Third-party wallet-adapter surfaces are tracked here individually, since they sit on the trust boundary between a scaffolded dApp and a user's signing key, and are not covered by the npm-audit pipeline above (`npm audit` only sees known CVEs, not how an adapter itself handles key material or signing requests).
+
+| Component | Trust Boundary | Review Status | Notes |
+|-----------|----------------|----------------|-------|
+| **Ledger adapter** (`src/templates/default/src/lib/wallets/ledger-module.ts`) | Browser (WebUSB) to physical hardware device | Reviewed | Private key material never leaves the device; the adapter only ever sends APDU requests and receives a public key or signature. Signing requests are built from the parsed transaction and shown on the Ledger's own screen for physical confirmation before each signature, so the host app cannot forge an approval. Requests are serialized (one in flight at a time) and the transport is always closed, including on error, so a failed call cannot leave the device in a stuck state. |
+| **WalletConnect adapter** (`src/templates/default/src/lib/wallets/walletconnect-module.ts`) | Browser to a remote WalletConnect relay server, to the user's wallet app | Reviewed | The dApp never holds key material; it only sends sign requests over the relay and receives a signed result. `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` is validated as a 32-character hex ID before use, and callback URLs (`NEXT_PUBLIC_WALLETCONNECT_APP_URL`, `NEXT_PUBLIC_WALLETCONNECT_ICON`) are required to be `https://` (or `localhost` in development) so a misconfigured env var cannot point the relay at an insecure or spoofable origin. The underlying SDK is lazy-loaded only once a user selects WalletConnect, limiting the third-party code surface on page load. |
+
+**What "Reviewed" verifies for a wallet adapter:**
+- Private key material is never logged, cached, or transmitted by the adapter.
+- Signing requests are validated (network passphrase, expected signer address) before being sent to the wallet/device, and the human-readable transaction is what the user actually approves.
+- Errors from the wallet/device/relay are mapped to adapter-level errors rather than leaking raw transport exceptions, and never silently swallow a rejection as a success.
+- Transport/session resources are always released, including on the error path.
+
+New wallet adapters (e.g. community contributions via `docs/custom-wallet-adapter-guide.md`) should be added to this table, with their own trust boundary and review status, before being added to the default wallet list.
+
 ## Monitoring & Reporting
 
 ### Metrics Tracked
@@ -340,6 +364,57 @@ In addition to dependency vulnerabilities, CI scans every push to `main` and eve
 **Local prevention:** the pre-commit hook (see [CONTRIBUTING.md](./CONTRIBUTING.md)) does not run a secret scan — it only lints and formats staged files. Avoid staging real credentials at all; use `.env.local` (already gitignored) for anything sensitive during local development.
 
 For step-by-step procedures on rotating leaked or expiring wallet keys, RPC endpoints, and anchor API credentials, see [Secret Rotation Guidance](./docs/secret-rotation.md).
+
+## Wallet keys in generated apps
+
+`npx nextellar` writes a Next.js app that talks to Stellar. The scaffold is a
+starting point. It does not hold a signing key, and a generated app must not
+grow one.
+
+### Never store secrets
+
+- Do not put secret keys (`S…`), seed phrases, or wallet keystore passwords in
+  source, snapshots, Storybook stories, fixtures, or git history.
+- Do not write them to `localStorage`, `sessionStorage`, cookies, or a
+  database the browser can read back.
+- Do not commit `.env`, `.env.local`, or a funded test account. `.env*` is
+  gitignored; keep it that way. If a secret is pushed, rotate it. Deleting the
+  line does not unpublish it. See [Secret Rotation Guidance](./docs/secret-rotation.md)
+  and the [secret scanning](#secret-scanning) workflow above.
+
+### Signing boundary
+
+The generated UI asks a wallet (Freighter, or another kit the template wires
+up) to sign. The app's job ends at building the transaction XDR and sending
+the signed result to the network.
+
+- Browser code may see a public key (`G…`) and a signed XDR envelope.
+- Browser code must not see the secret that produced the signature.
+- A server route in the scaffold, if you add one, may hold a server-only
+  secret for its own account. That secret stays in the process environment,
+  never in a response body, log line, or `NEXT_PUBLIC_*` variable.
+- Do not add a "paste your secret key" field. If a flow needs a signature,
+  send the user back to the wallet.
+
+### Environment exposure
+
+Next.js inlines any `NEXT_PUBLIC_` variable into the client bundle. Treat
+that prefix as public.
+
+| Safe in `NEXT_PUBLIC_` | Never in `NEXT_PUBLIC_` |
+| --- | --- |
+| Network name (`testnet` / `mainnet`) | Secret keys and seeds |
+| Public Horizon or Soroban RPC URL | RPC URLs that embed an API token |
+| Contract ids and asset issuers that are already public | Anchor API keys, webhook secrets, database URLs |
+
+Server-only variables have no `NEXT_PUBLIC_` prefix and are read in Server
+Components or route handlers. The template docs in
+[CONTRIBUTING.md](./CONTRIBUTING.md) and the template comparison in
+[docs/template-comparison.md](./docs/template-comparison.md) show which
+starters ship a wallet UI. None of them ship a place to persist a secret.
+
+A maintainer should review changes to this section and to anything in
+`src/templates/` that reads `process.env` or touches wallet signing.
 
 ## References
 

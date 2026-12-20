@@ -32,6 +32,13 @@ await jest.unstable_mockModule("@stellar/stellar-sdk", () => ({
   },
   Asset: { native: jest.fn() },
   Memo: { text: jest.fn() },
+  MuxedAccount: { fromAddress: jest.fn() },
+  StrKey: {
+    isValidEd25519PublicKey: (k: string) =>
+      typeof k === "string" && k.startsWith("G") && k.length === 56,
+    isValidMed25519PublicKey: (k: string) =>
+      typeof k === "string" && k.startsWith("M") && k.length === 69,
+  },
   BASE_FEE: "100",
   // The real submitSignedXDR does `new Transaction(signedXdrBase64, passphrase)`
   // purely to hand it to submitTransaction — it never reads any field off it

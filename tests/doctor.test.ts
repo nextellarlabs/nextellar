@@ -1,8 +1,12 @@
 import { jest } from "@jest/globals";
+import fs from "fs-extra";
+import os from "os";
+import path from "path";
 import {
   runDoctor,
   setCommandRunnerForTest,
   setFreeMemoryProviderForTest,
+  setPackageResolverForTest,
   type CommandRunner,
 } from "../src/lib/doctor.js";
 import { confirm } from "@clack/prompts";
@@ -202,7 +206,10 @@ describe("doctor", () => {
           "pnpm",
           "rustc",
           "soroban",
+          "soroban-compat",
           "stellar-cli",
+          "stellar-toml",
+          "wallet-adapter-sdks",
           "wasm32",
           "yarn",
         ].sort(),
@@ -365,6 +372,284 @@ describe("doctor", () => {
       expect(
         parsed.checks.find((c: { id: string }) => c.id === "yarn").ok,
       ).toBe(false);
+    });
+  });
+
+  describe("soroban SDK/CLI compatibility check (#1504)", () => {
+    const origCwd = process.cwd();
+    const tmpDirs: string[] = [];
+
+    // Creates a project dir; `manifest`/`lock` are written under contracts/.
+    const project = async (files: Record<string, string> | null) => {
+      const dir = await fs.mkdtemp(
+        path.join(os.tmpdir(), "nextellar-doctor-compat-"),
+      );
+      tmpDirs.push(dir);
+      if (files) {
+        await fs.ensureDir(path.join(dir, "contracts"));
+        for (const [rel, content] of Object.entries(files)) {
+          await fs.outputFile(path.join(dir, "contracts", rel), content);
+        }
+      }
+      process.chdir(dir);
+    };
+
+    const run = async (cliOut: string | null) => {
+      setCommandRunnerForTest(
+        withRunner({
+          "stellar --version":
+            cliOut === null
+              ? { ok: false, out: "not found" }
+              : { ok: true, out: cliOut },
+        }),
+      );
+      let captured = "";
+      console.log = jest.fn((line: string) => {
+        captured += line;
+      });
+      await runDoctor({ json: true });
+      const parsed = JSON.parse(captured);
+      return parsed.checks.find(
+        (c: { id: string }) => c.id === "soroban-compat",
+      );
+    };
+
+    afterEach(async () => {
+      process.chdir(origCwd);
+      await Promise.all(tmpDirs.map((d) => fs.remove(d).catch(() => {})));
+      tmpDirs.length = 0;
+    });
+
+    const manifest = (dep: string) =>
+      `[package]\nname = "c"\n\n[dependencies]\n${dep}\n`;
+
+    it("passes for a compatible pair (same major)", async () => {
+      await project({
+        "hello/Cargo.toml": manifest('soroban-sdk = "22.0.0"'),
+      });
+      const check = await run("stellar 22.8.1 (abc)");
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/22\.8\.1.*22\.0\.0/);
+      expect(check.fix).toBeUndefined();
+    });
+
+    it("flags CLI too old for the SDK, with remediation in --json", async () => {
+      await project({
+        "hello/Cargo.toml": manifest('soroban-sdk = "22.0.0"'),
+      });
+      const check = await run("stellar 21.5.0 (abc)");
+      expect(check.ok).toBe(false);
+      expect(check.required).toBe(false);
+      expect(check.detail).toMatch(/Incompatible/);
+      expect(check.fix).toMatch(/cargo install --locked stellar-cli/);
+      expect(check.fix).toMatch(/\^22/);
+      expect(check).not.toHaveProperty("fixCommand");
+    });
+
+    it("flags SDK too new for the CLI", async () => {
+      await project({
+        "hello/Cargo.toml": manifest('soroban-sdk = { version = "23.1.0" }'),
+      });
+      const check = await run("stellar 22.0.0");
+      expect(check.ok).toBe(false);
+      expect(check.detail).toMatch(/22\.0\.0.*23\.1\.0/);
+    });
+
+    it("prefers the resolved version in Cargo.lock over Cargo.toml", async () => {
+      await project({
+        "hello/Cargo.toml": manifest('soroban-sdk = "21"'),
+        "Cargo.lock": `[[package]]\nname = "soroban-sdk"\nversion = "22.0.8"\n`,
+      });
+      const check = await run("stellar 22.0.0");
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/22\.0\.8/);
+    });
+
+    it("parses pinned and short-form requirements", async () => {
+      await project({
+        "hello/Cargo.toml": manifest(
+          'soroban-sdk = { version = "=22", features = ["testutils"] }',
+        ),
+      });
+      const check = await run("stellar 22.1.0");
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/22\.0\.0/);
+    });
+
+    it("skips (ok) when there is no contracts/ directory", async () => {
+      await project(null);
+      const check = await run("stellar 22.0.0");
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/not applicable/i);
+    });
+
+    it("skips (ok) when the Stellar CLI is not installed", async () => {
+      await project({
+        "hello/Cargo.toml": manifest('soroban-sdk = "22.0.0"'),
+      });
+      const check = await run(null);
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/not installed/i);
+    });
+
+    it("skips (ok) when the CLI version is unparseable", async () => {
+      await project({
+        "hello/Cargo.toml": manifest('soroban-sdk = "22.0.0"'),
+      });
+      const check = await run("garbage output");
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/could not parse/i);
+    });
+
+    it("skips (ok) when no soroban-sdk dependency is found", async () => {
+      await project({ "hello/Cargo.toml": manifest('serde = "1"') });
+      const check = await run("stellar 22.0.0");
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/no soroban-sdk/i);
+    });
+  });
+
+  describe("wallet adapter SDK check (#1279)", () => {
+    const origCwd = process.cwd();
+    const tmpDirs: string[] = [];
+
+    const projectWithWallets = async (wallets: string[]) => {
+      const dir = await fs.mkdtemp(
+        path.join(os.tmpdir(), "nextellar-doctor-wallets-"),
+      );
+      tmpDirs.push(dir);
+      await fs.outputJson(path.join(dir, ".nextellar/config.json"), {
+        schemaVersion: 1,
+        nextellarVersion: "1.1.0",
+        template: "default",
+        createdAt: new Date().toISOString(),
+        wallets,
+      });
+      process.chdir(dir);
+    };
+
+    afterEach(async () => {
+      process.chdir(origCwd);
+      setPackageResolverForTest(undefined);
+      await Promise.all(tmpDirs.map((d) => fs.remove(d).catch(() => {})));
+      tmpDirs.length = 0;
+    });
+
+    it("passes as not-applicable when no project config exists", async () => {
+      const dir = await fs.mkdtemp(
+        path.join(os.tmpdir(), "nextellar-doctor-noconfig-"),
+      );
+      tmpDirs.push(dir);
+      process.chdir(dir);
+      let captured = "";
+      console.log = jest.fn((line: string) => {
+        captured += line;
+      });
+
+      await runDoctor({ json: true });
+
+      const parsed = JSON.parse(captured);
+      const check = parsed.checks.find(
+        (c: { id: string }) => c.id === "wallet-adapter-sdks",
+      );
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/not configured/i);
+    });
+
+    it("passes as not-applicable when configured wallets don't include ledger or walletconnect", async () => {
+      await projectWithWallets(["freighter", "albedo"]);
+      let captured = "";
+      console.log = jest.fn((line: string) => {
+        captured += line;
+      });
+
+      await runDoctor({ json: true });
+
+      const parsed = JSON.parse(captured);
+      const check = parsed.checks.find(
+        (c: { id: string }) => c.id === "wallet-adapter-sdks",
+      );
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/not configured/i);
+    });
+
+    it("passes when ledger is configured and its peer packages resolve", async () => {
+      await projectWithWallets(["ledger"]);
+      setPackageResolverForTest(() => true);
+      let captured = "";
+      console.log = jest.fn((line: string) => {
+        captured += line;
+      });
+
+      await runDoctor({ json: true });
+
+      const parsed = JSON.parse(captured);
+      const check = parsed.checks.find(
+        (c: { id: string }) => c.id === "wallet-adapter-sdks",
+      );
+      expect(check.ok).toBe(true);
+      expect(check.detail).toMatch(/ledger/i);
+    });
+
+    it("fails (but is optional, not required) when ledger is configured and its peer packages are missing", async () => {
+      await projectWithWallets(["ledger"]);
+      setPackageResolverForTest(() => false);
+      let captured = "";
+      console.log = jest.fn((line: string) => {
+        captured += line;
+      });
+
+      const code = await runDoctor({ json: true });
+
+      const parsed = JSON.parse(captured);
+      const check = parsed.checks.find(
+        (c: { id: string }) => c.id === "wallet-adapter-sdks",
+      );
+      expect(check.required).toBe(false);
+      expect(check.ok).toBe(false);
+      expect(check.detail).toMatch(/@ledgerhq\/hw-transport-webusb/);
+      expect(check.detail).toMatch(/@ledgerhq\/hw-app-str/);
+      expect(check.fix).toMatch(/npm install/);
+      // An optional check failing must never fail the overall doctor run.
+      expect(code).toBe(0);
+    });
+
+    it("fails when walletconnect is configured and the kit's walletconnect module doesn't resolve", async () => {
+      await projectWithWallets(["walletconnect"]);
+      setPackageResolverForTest(
+        (specifier) => !specifier.includes("walletconnect"),
+      );
+      let captured = "";
+      console.log = jest.fn((line: string) => {
+        captured += line;
+      });
+
+      await runDoctor({ json: true });
+
+      const parsed = JSON.parse(captured);
+      const check = parsed.checks.find(
+        (c: { id: string }) => c.id === "wallet-adapter-sdks",
+      );
+      expect(check.ok).toBe(false);
+      expect(check.detail).toMatch(/stellar-wallets-kit/i);
+    });
+
+    it("reports both ledger and walletconnect when both are configured and both are missing", async () => {
+      await projectWithWallets(["ledger", "walletconnect"]);
+      setPackageResolverForTest(() => false);
+      let captured = "";
+      console.log = jest.fn((line: string) => {
+        captured += line;
+      });
+
+      await runDoctor({ json: true });
+
+      const parsed = JSON.parse(captured);
+      const check = parsed.checks.find(
+        (c: { id: string }) => c.id === "wallet-adapter-sdks",
+      );
+      expect(check.ok).toBe(false);
+      expect(check.detail).toMatch(/ledger, walletconnect/i);
     });
   });
 });

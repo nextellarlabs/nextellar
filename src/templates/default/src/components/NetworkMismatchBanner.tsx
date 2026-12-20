@@ -1,6 +1,9 @@
 'use client';
 
-import { AlertCircle } from 'lucide-react';
+import { useMessageText } from '../contexts/I18nProvider';
+
+import { useState } from 'react';
+import { AlertCircle, X } from 'lucide-react';
 import { useWallet, useWalletConfig } from '../contexts/WalletProvider';
 import { NETWORKS } from '../config/networks';
 
@@ -13,12 +16,22 @@ import { NETWORKS } from '../config/networks';
  *
  * Renders nothing when not connected, when the wallet didn't report a
  * network, or when the networks agree.
+ *
+ * Dismissible (#1277): dismissing is keyed to the specific
+ * wallet/app network pair that was shown, not to "a mismatch exists" in
+ * general, so switching to a *different* mismatched network (e.g. wallet
+ * moves from mainnet to futurenet while the app stays on testnet) reappears
+ * the banner even though a prior mismatch was dismissed.
  */
 export function NetworkMismatchBanner() {
+  const t = useMessageText();
   const { networkMismatch, walletNetworkPassphrase } = useWallet();
   const config = useWalletConfig();
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
-  if (!networkMismatch) return null;
+  const mismatchKey = `${walletNetworkPassphrase ?? ''}|${config?.network ?? ''}`;
+
+  if (!networkMismatch || dismissedKey === mismatchKey) return null;
 
   const appNetworkName = config
     ? Object.values(NETWORKS).find((n) => n.passphrase === config.network)?.name ?? config.network
@@ -37,7 +50,7 @@ export function NetworkMismatchBanner() {
           className="mt-0.5 h-5 w-5 flex-shrink-0 text-amber-600 dark:text-amber-400"
           aria-hidden="true"
         />
-        <div>
+        <div className="flex-1">
           <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
             Wallet network mismatch
           </p>
@@ -48,6 +61,14 @@ export function NetworkMismatchBanner() {
             wallet&apos;s network, or switch the app&apos;s network, before signing.
           </p>
         </div>
+        <button
+          type="button"
+          aria-label={t('common.dismiss')}
+          onClick={() => setDismissedKey(mismatchKey)}
+          className="flex-shrink-0 rounded-md p-1 text-amber-600 hover:bg-amber-100 dark:text-amber-400 dark:hover:bg-amber-900/40"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
     </div>
   );

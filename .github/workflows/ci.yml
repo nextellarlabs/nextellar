@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # Cancel superseded runs on the same ref (e.g. rapid pushes to a PR branch)
 # to save CI minutes.
@@ -23,6 +24,12 @@ jobs:
           node-version: "20"
           cache: npm
 
+      # Fails fast with a readable list when package-lock.json drifted from
+      # package.json (#795), instead of every job's `npm ci` failing with
+      # "Missing: <pkg> from lock file". Needs no installed dependencies.
+      - name: Check package-lock.json is in sync
+        run: node scripts/check-lockfile-sync.mjs
+
       - run: npm ci
 
       - run: npm run lint
@@ -41,6 +48,9 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      # The CLI suites (cli-entry, cli-workspace, ...) run dist/bin/nextellar.js.
+      - run: npm run build
 
       # jest.config.mjs's coverageThreshold fails this step (non-zero exit)
       # if coverage drops below the configured floor (#936). Unlike
@@ -72,6 +82,10 @@ jobs:
 
       - name: Verify package contents
         run: npm run verify:pack
+
+      # Pack size thresholds (~2× clean main): max 5 MB tarball, 25 MB unpacked, 1000 files
+      - name: Check pack size
+        run: node scripts/check-pack-size.mjs
 
   e2e-default:
     name: E2E — default scaffold + next build
@@ -115,24 +129,6 @@ jobs:
         run: RUN_E2E=1 NODE_OPTIONS="--experimental-vm-modules --no-warnings" npx jest tests/e2e/scaffold-templates.e2e.test.ts --testNamePattern="minimal:"
         timeout-minutes: 15
 
-  pack-guard:
-    name: npm pack size guard
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-
-      - run: npm ci
-
-      - run: npm run build
-
-      # Pack size thresholds (~2× clean main): max 5 MB tarball, 25 MB unpacked, 1000 files
-      - run: node scripts/check-pack-size.mjs
-
   lighthouse-default:
     name: Lighthouse CI — default scaffold
     runs-on: ubuntu-latest
@@ -171,6 +167,49 @@ jobs:
       - name: Run Lighthouse CI
         working-directory: lhci-app
         run: npx --yes @lhci/cli@0.15.x autorun --config=.lighthouserc.json
+        env:
+          LHCI_BUILD_CONTEXT__CURRENT_HASH: ${{ github.sha }}
+
+  lighthouse-pwa:
+    name: Lighthouse + PWA checks — --with-pwa scaffold
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
+      # Scaffolds the default starter with the PWA option (#1496), builds it
+      # for production, then asserts the installability surface (manifest,
+      # 192/512 + maskable icons, offline shell, root-scoped service worker
+      # and its never-cache guards) before running Lighthouse CI against the
+      # production server. See docs/pwa-guide.md.
+      - name: Scaffold PWA app
+        run: node dist/bin/nextellar.js lhci-pwa-app --defaults --skip-install --template default --with-pwa
+
+      - name: Install scaffolded app dependencies
+        working-directory: lhci-pwa-app
+        run: npm install
+
+      - name: Build scaffolded app
+        working-directory: lhci-pwa-app
+        run: npm run build
+
+      - name: Check PWA installability surface
+        run: node scripts/check-pwa.mjs lhci-pwa-app
+
+      - name: Copy Lighthouse CI config
+        run: cp .lighthouserc.pwa.json lhci-pwa-app/.lighthouserc.pwa.json
+
+      - name: Run Lighthouse CI
+        working-directory: lhci-pwa-app
+        run: npx --yes @lhci/cli@0.15.x autorun --config=.lighthouserc.pwa.json
         env:
           LHCI_BUILD_CONTEXT__CURRENT_HASH: ${{ github.sha }}
 
@@ -236,6 +275,9 @@ jobs:
 
       - run: npm ci
 
+      # The CLI suites (cli-entry, cli-workspace, ...) run dist/bin/nextellar.js.
+      - run: npm run build
+
       # `npm run test:coverage` (see package.json) so this stays in sync with
       # the same NODE_OPTIONS/ESM setup `npm test` uses locally. This
       # intentionally does not delegate test execution to the coverage
@@ -248,9 +290,74 @@ jobs:
       # step above reported failures, so coverage is still visible on red
       # PRs (this repo has pre-existing failing suites on main unrelated to
       # any given PR's diff; see CONTRIBUTING.md).
+      #
+      # Fork PRs get a read-only GITHUB_TOKEN, so the action can't comment
+      # ("Resource not accessible by integration"). There it renders the
+      # report as markdown into the job summary instead.
       - name: Report coverage on PR
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: ArtiomTr/jest-coverage-report-action@v2
         with:
           coverage-file: ./coverage/report.json
           skip-step: all
+
+      - name: Build coverage report (fork PR)
+        id: fork-coverage
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        uses: ArtiomTr/jest-coverage-report-action@v2
+        with:
+          coverage-file: ./coverage/report.json
+          skip-step: all
+          # Both comments and annotations need a write token.
+          output: report-markdown
+          annotations: none
+
+      - name: Publish coverage report to job summary (fork PR)
+        if: always() && steps.fork-coverage.outputs.report
+        env:
+          REPORT: ${{ steps.fork-coverage.outputs.report }}
+        run: echo "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+  template-matrix:
+    name: Template comparison drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # Regenerates docs/template-comparison.md from src/templates and fails
+      # if the committed page drifted. No install: the script is plain Node.
+      - run: node scripts/generate-template-matrix.mjs --check
+
+  ci-required-checks:
+    name: CI Required Checks
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - lint
+      - coverage-gate
+      - package
+      - template-matrix
+    steps:
+      - name: Verify required CI checks passed
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          COVERAGE_GATE_RESULT: ${{ needs.coverage-gate.result }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          TEMPLATE_MATRIX_RESULT: ${{ needs.template-matrix.result }}
+        run: |
+          if [ "$LINT_RESULT" != "success" ] || \
+             [ "$COVERAGE_GATE_RESULT" != "success" ] || \
+             [ "$PACKAGE_RESULT" != "success" ] || \
+             [ "$TEMPLATE_MATRIX_RESULT" != "success" ]; then
+            echo "One or more required CI checks failed:"
+            echo "  Lint and format: $LINT_RESULT"
+            echo "  Coverage threshold gate: $COVERAGE_GATE_RESULT"
+            echo "  Build and verify package: $PACKAGE_RESULT"
+            echo "  Template comparison drift: $TEMPLATE_MATRIX_RESULT"
+            exit 1
+          fi
+          echo "All required CI checks passed."

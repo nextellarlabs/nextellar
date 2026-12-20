@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Horizon } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
+import { useNetworkPaused } from '../contexts/NetworkStatusContext';
 
 const DEFAULT_HORIZON_URL = 'https://horizon-testnet.stellar.org';
 const MIN_POLL_MS = 5000;
@@ -12,7 +13,7 @@ export interface UseHorizonStreamingOptions {
   horizonUrl?: string;
   /** Poll interval when streaming is unavailable (ms). */
   pollIntervalMs?: number;
-  streamType?: 'payments' | 'operations';
+  streamType?: 'payments' | 'operations' | 'effects';
   enabled?: boolean;
 }
 
@@ -34,6 +35,9 @@ export function useHorizonStreaming(
   options: UseHorizonStreamingOptions = {},
 ): HorizonStreamingState {
   const providerConfig = useWalletConfig();
+  // Horizon known to be down (NetworkStatusProvider): drop the stream and the
+  // polling fallback, then reconnect when it recovers.
+  const paused = useNetworkPaused('horizon');
   const {
     horizonUrl = providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL,
     pollIntervalMs = 15_000,
@@ -77,7 +81,7 @@ export function useHorizonStreaming(
   }, [pollIntervalMs]);
 
   useEffect(() => {
-    if (!enabled || !publicKey || typeof window === 'undefined') {
+    if (!enabled || paused || !publicKey || typeof window === 'undefined') {
       stop();
       return;
     }
@@ -85,9 +89,11 @@ export function useHorizonStreaming(
     let cancelled = false;
     const server = new Horizon.Server(horizonUrl);
     const requestBuilder =
-      streamType === 'operations'
-        ? server.operations().forAccount(publicKey)
-        : server.payments().forAccount(publicKey);
+      streamType === 'effects'
+        ? server.effects().forAccount(publicKey)
+        : streamType === 'operations'
+          ? server.operations().forAccount(publicKey)
+          : server.payments().forAccount(publicKey);
 
     const connectStream = () => {
       if (cancelled) return;
@@ -125,7 +131,7 @@ export function useHorizonStreaming(
       cancelled = true;
       stop();
     };
-  }, [enabled, publicKey, horizonUrl, streamType, startPolling, stop]);
+  }, [enabled, paused, publicKey, horizonUrl, streamType, startPolling, stop]);
 
   return { streaming, polling, stop };
 }

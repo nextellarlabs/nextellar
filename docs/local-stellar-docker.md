@@ -6,12 +6,20 @@ This guide describes how to run a local standalone Stellar network (Horizon API 
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) or Docker Engine + Docker Compose installed.
 
+The compose file is added to your project when you scaffold with `--with-devcontainer`:
+
+```bash
+npx nextellar my-app --with-devcontainer
+```
+
+Inside the Dev Container, reach the network at `http://stellar-local:8000` rather than `localhost` for server-side code.
+
 ## Quick Start
 
 1. Start the local Stellar container stack:
 
 ```bash
-docker compose -f docker-compose.local-stellar.yml up -d
+docker compose -f docker-compose.local-stellar.yml up -d stellar-local
 ```
 
 2. Verify services are running:
