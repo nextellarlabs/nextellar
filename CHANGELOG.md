@@ -128,6 +128,7 @@ Pull requests that change files under `src/templates/` must add an entry under
   `sendTransactionWithRetry`, tolerate transient network errors up to a
   configurable limit in `pollTransactionStatus`, and accept `timeout`/`timeoutMs`
   and `AbortSignal` options. (#1393)
+- `I18nProvider` in the `default` template now validates locale keys with `Object.hasOwn` (rejecting prototype keys like `constructor`/`toString` and falling back to `en`) and syncs `document.documentElement.lang` on mount and locale change. (#1419)
 - `default` template `package.json` had a missing comma and a duplicate
   `lucide-react` entry, so scaffolded apps could not install and Jest could not
   resolve any file under the template.

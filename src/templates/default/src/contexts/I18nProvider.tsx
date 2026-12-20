@@ -28,7 +28,13 @@ type FlattenPaths<T, Prefix extends string = ''> = {
 function resolvePath(messages: Messages, path: string): string {
   const value = path
     .split('.')
-    .reduce<unknown>((node, key) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined), messages);
+    .reduce<unknown>(
+      (node, key) =>
+        node && typeof node === 'object' && Object.hasOwn(node, key)
+          ? (node as Record<string, unknown>)[key]
+          : undefined,
+      messages
+    );
   return typeof value === 'string' ? value : path;
 }
 
@@ -36,7 +42,7 @@ function resolvePath(messages: Messages, path: string): string {
 function interpolate(template: string, params?: Record<string, string | number>): string {
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (match, token: string) =>
-    token in params ? String(params[token]) : match
+    Object.hasOwn(params, token) ? String(params[token]) : match
   );
 }
 
@@ -51,8 +57,8 @@ interface I18nContextState {
 
 const I18nContext = createContext<I18nContextState | undefined>(undefined);
 
-function isLocale(value: string | null): value is Locale {
-  return value !== null && value in locales;
+function isLocale(value: string | null | undefined): value is Locale {
+  return typeof value === 'string' && Object.hasOwn(locales, value);
 }
 
 interface I18nProviderProps {
@@ -79,7 +85,9 @@ interface I18nProviderProps {
  * shape) and registering it in the `locales` map above.
  */
 export function I18nProvider({ children, defaultLocale = DEFAULT_LOCALE }: I18nProviderProps) {
-  const [locale, setLocaleState] = useState<Locale>(defaultLocale);
+  const [locale, setLocaleState] = useState<Locale>(() =>
+    isLocale(defaultLocale) ? defaultLocale : DEFAULT_LOCALE
+  );
 
   useEffect(() => {
     const saved = storage.get(STORAGE_KEY);
@@ -91,12 +99,19 @@ export function I18nProvider({ children, defaultLocale = DEFAULT_LOCALE }: I18nP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
+
   const setLocale = useCallback((next: Locale) => {
-    setLocaleState(next);
-    storage.set(STORAGE_KEY, next);
+    const resolved: Locale = isLocale(next) ? next : DEFAULT_LOCALE;
+    setLocaleState(resolved);
+    storage.set(STORAGE_KEY, resolved);
   }, []);
 
-  const messages = locales[locale];
+  const messages = Object.hasOwn(locales, locale) ? locales[locale] : locales[DEFAULT_LOCALE];
   const t = useCallback(
     (path: MessagePath, params?: Record<string, string | number>) =>
       interpolate(resolvePath(messages, path), params),

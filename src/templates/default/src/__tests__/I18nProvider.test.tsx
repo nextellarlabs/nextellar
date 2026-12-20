@@ -34,6 +34,7 @@ function Probe() {
 describe('I18nProvider', () => {
   beforeEach(() => {
     mockStorage.clear();
+    document.documentElement.lang = '';
   });
 
   it('defaults to en when nothing is persisted', async () => {
@@ -143,6 +144,95 @@ describe('I18nProvider', () => {
     await waitFor(() => {
       expect(screen.getByTestId('locale')).toHaveTextContent('en');
     });
+  });
+
+  it.each(['constructor', 'toString', 'valueOf', '__proto__'])(
+    'rejects prototype key %s from storage, falls back to en, and keeps t() working',
+    async (poisonedKey) => {
+      mockStorage.set('nextellar_locale', poisonedKey);
+
+      render(
+        <I18nProvider>
+          <Probe />
+        </I18nProvider>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('locale')).toHaveTextContent('en');
+        expect(screen.getByTestId('title')).toHaveTextContent(locales.en.home.title);
+        expect(document.documentElement.lang).toBe('en');
+      });
+    }
+  );
+
+  it('falls back to en when defaultLocale or setLocale receives an unknown or prototype key', async () => {
+    function InvalidSetterProbe() {
+      const { locale, t, setLocale } = useTranslation();
+      return (
+        <div>
+          <span data-testid="locale">{locale}</span>
+          <span data-testid="title">{t('home.title')}</span>
+          <button onClick={() => setLocale('constructor' as unknown as 'en')}>set-proto</button>
+        </div>
+      );
+    }
+
+    render(
+      <I18nProvider defaultLocale={'toString' as unknown as 'en'}>
+        <InvalidSetterProbe />
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('locale')).toHaveTextContent('en');
+      expect(screen.getByTestId('title')).toHaveTextContent(locales.en.home.title);
+      expect(document.documentElement.lang).toBe('en');
+    });
+
+    await act(async () => {
+      screen.getByText('set-proto').click();
+    });
+
+    expect(screen.getByTestId('locale')).toHaveTextContent('en');
+    expect(mockStorage.get('nextellar_locale')).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+  });
+
+  it('updates document.documentElement.lang on mount and when locale changes', async () => {
+    const mutableLocales = locales as Record<string, typeof locales.en>;
+    mutableLocales.fr = locales.en;
+    try {
+      function SwitchProbe() {
+        const { locale, setLocale } = useTranslation();
+        return (
+          <div>
+            <span data-testid="locale">{locale}</span>
+            <button onClick={() => setLocale('fr' as unknown as 'en')}>use-fr</button>
+          </div>
+        );
+      }
+
+      render(
+        <I18nProvider>
+          <SwitchProbe />
+        </I18nProvider>
+      );
+
+      await waitFor(() => {
+        expect(document.documentElement.lang).toBe('en');
+      });
+
+      await act(async () => {
+        screen.getByText('use-fr').click();
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('locale')).toHaveTextContent('fr');
+        expect(document.documentElement.lang).toBe('fr');
+      });
+    } finally {
+      delete mutableLocales.fr;
+    }
   });
 
   it('lists every registered locale', async () => {
