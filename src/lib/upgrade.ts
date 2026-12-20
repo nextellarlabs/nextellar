@@ -212,12 +212,110 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-function findTemplateDir(templateName: string) {
+export type ProjectLanguage = "typescript" | "javascript";
+
+const TS_EXT_RE = /\.(tsx?)$/;
+const JS_EXT_RE = /\.(jsx?)$/;
+
+/**
+ * Determines whether the target project is TypeScript or JavaScript.
+ * Checks the recorded `language` field in `.nextellar/config.json` first, then
+ * `tsconfig.json` / `jsconfig.json` (matching `add-contract.ts` and
+ * `status-usage.ts`), and finally existing files under `src/hooks` / `src/lib`.
+ */
+export async function detectProjectLanguage(
+  cwd: string,
+  projectConfig: Record<string, unknown>,
+): Promise<ProjectLanguage> {
+  const recorded = projectConfig.language;
+  if (typeof recorded === "string") {
+    const normalized = recorded.trim().toLowerCase();
+    if (normalized === "javascript" || normalized === "js") {
+      return "javascript";
+    }
+    if (normalized === "typescript" || normalized === "ts") {
+      return "typescript";
+    }
+  }
+
+  if (await fs.pathExists(path.join(cwd, "tsconfig.json"))) {
+    return "typescript";
+  }
+  if (await fs.pathExists(path.join(cwd, "jsconfig.json"))) {
+    return "javascript";
+  }
+
+  let hasTs = false;
+  let hasJs = false;
+  for (const sub of ["hooks", "lib"]) {
+    const dir = path.join(cwd, "src", sub);
+    if (!(await fs.pathExists(dir))) continue;
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (TS_EXT_RE.test(entry.name)) hasTs = true;
+      if (JS_EXT_RE.test(entry.name)) hasJs = true;
+    }
+  }
+  if (hasJs && !hasTs) return "javascript";
+
+  return "typescript";
+}
+
+/** Returns true when a file's extension belongs to the opposite language. */
+export function isWrongLanguageFile(
+  relPath: string,
+  language: ProjectLanguage,
+): boolean {
+  if (language === "javascript") {
+    return TS_EXT_RE.test(relPath) && !relPath.endsWith(".d.ts");
+  }
+  return JS_EXT_RE.test(relPath);
+}
+
+/**
+ * Normalizes a relative file path to use the extension appropriate for the
+ * target language while preserving its directory and basename.
+ */
+export function normalizeForLanguage(
+  relPath: string,
+  language: ProjectLanguage,
+): string {
+  const ext = path.posix.extname(relPath);
+  const base = relPath.slice(0, relPath.length - ext.length);
+  if (language === "javascript") {
+    if (ext === ".ts") return `${base}.js`;
+    if (ext === ".tsx") return `${base}.jsx`;
+  } else {
+    if (ext === ".js") return `${base}.ts`;
+    if (ext === ".jsx") return `${base}.tsx`;
+  }
+  return relPath;
+}
+
+function findTemplateDir(
+  templateName: string,
+  language: ProjectLanguage = "typescript",
+) {
   const base = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
-  // A registered template's TypeScript starter may live in a directory with a
-  // different name (e.g. `full` is composed on top of `default`, #1112), so
-  // resolve through the registry first and fall back to the raw name.
-  const dirName = getTemplate(templateName)?.tsDir ?? templateName;
+  // Resolve registered templates using the detected project language so JS
+  // projects compare against `jsDir` instead of `tsDir` (#1351).
+  const template = getTemplate(templateName);
+  let dirName: string;
+  if (template) {
+    if (language === "javascript") {
+      if (!template.jsDir) {
+        throw new Error(
+          `Template "${templateName}" is not available for JavaScript yet.`,
+        );
+      }
+      dirName = template.jsDir;
+    } else {
+      dirName = template.tsDir;
+    }
+  } else {
+    dirName = templateName;
+  }
   // src/lib/upgrade.ts, dist/src/lib/upgrade.js and a bundled dist/templates
   // all resolve the template from a different depth.
   const candidates = [
@@ -488,8 +586,10 @@ export async function upgrade(opts: UpgradeOptions = {}) {
   );
   const cliVersion: string = myPkg.version || "0.0.0";
 
+  const language = await detectProjectLanguage(cwd, projectConfig);
+
   console.log(pc.cyan("Nextellar Upgrade"));
-  console.log(`Project template: ${pc.bold(templateName)}`);
+  console.log(`Project template: ${pc.bold(templateName)} (${language})`);
   console.log(`${currentVersion} -> ${cliVersion}`);
   if (migration.migrated) {
     console.log(
@@ -522,7 +622,7 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     );
   }
 
-  const templateDir = findTemplateDir(templateName);
+  const templateDir = findTemplateDir(templateName, language);
   if (!templateDir || !(await fs.pathExists(templateDir))) {
     throw new Error(`Could not locate template for '${templateName}'`);
   }
@@ -544,14 +644,29 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     }
   }
 
-  // Compare and collect diffs
+  // Compare and collect diffs, matching by basename + language extension and
+  // refusing to add wrong-language files (#1351).
   const changes: UpgradeChange[] = [];
   let unchangedCount = 0;
   for (const rel of candidates) {
     const templateFile = path.join(templateSrc, rel);
-    const projectFile = path.join(cwd, "src", rel);
+    if (isWrongLanguageFile(rel, language)) {
+      console.log(
+        pc.yellow(
+          `⚠ Skipping ${rel} (wrong language for ${language} project; refusing to add ${path.posix.extname(rel)} file).`,
+        ),
+      );
+      continue;
+    }
+    const targetRel = normalizeForLanguage(rel, language);
+    const projectFile = path.join(cwd, "src", targetRel);
     if (!(await fs.pathExists(projectFile))) {
-      changes.push({ file: rel, projectFile, templateFile, status: "added" });
+      changes.push({
+        file: targetRel,
+        projectFile,
+        templateFile,
+        status: "added",
+      });
       continue;
     }
     // Compare bytes (not decoded text) so any byte-level drift counts, and so
@@ -561,7 +676,12 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       fs.readFile(projectFile),
     ]);
     if (!a.equals(b)) {
-      changes.push({ file: rel, projectFile, templateFile, status: "updated" });
+      changes.push({
+        file: targetRel,
+        projectFile,
+        templateFile,
+        status: "updated",
+      });
     } else {
       unchangedCount++;
     }
