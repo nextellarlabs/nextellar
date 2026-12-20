@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef, useMemo, ReactNode } from 'react';
 import {
   Horizon,
   TransactionBuilder,
@@ -127,6 +127,7 @@ interface WalletContextState {
   connected: boolean;
   publicKey?: string;
   walletName?: string;
+  /** @deprecated Read balances from `useWalletBalances()` to avoid re-rendering on every balance refresh. */
   balances: Balance[];
   accounts: WalletAccount[];
   currentAccountIndex: number;
@@ -234,6 +235,13 @@ export const WalletContext = createContext<WalletContextState | undefined>(undef
 export const WalletConfigContext = createContext<WalletConfigContextState | undefined>(undefined);
 
 /**
+ * Separate context that only holds the frequently-changing balances array.
+ * Components that only display balances can subscribe here without re-rendering
+ * on every wallet state change (#1415).
+ */
+export const WalletBalancesContext = createContext<Balance[]>([]);
+
+/**
  * Wallet Provider Component
  * 
  * Wraps your app to provide wallet functionality throughout the component tree.
@@ -309,7 +317,10 @@ export function WalletProvider({
   }, []);
 
   // Every selectable network: built-in presets plus custom entries.
-  const networks = { ...NETWORKS, ...customNetworks };
+  const networks = useMemo(
+    () => ({ ...NETWORKS, ...customNetworks }),
+    [customNetworks],
+  );
 
   const addCustomNetwork = useCallback(
     (key: string, networkConfig: Omit<NetworkConfig, 'isCustom'>) => {
@@ -856,40 +867,76 @@ export function WalletProvider({
     !!walletNetworkPassphrase &&
     walletNetworkPassphrase !== activeNetworkPassphrase;
 
-  const walletValue: WalletContextState = {
-    connected,
-    publicKey,
-    walletName,
-    balances,
-    accounts,
-    currentAccountIndex,
-    connect,
-    disconnect,
-    getWallets,
-    reconnecting,
-    refreshBalances,
-    switchAccount,
-    sendPayment: connected ? sendPayment : undefined,
-    walletNetworkPassphrase,
-    networkMismatch,
-  };
+  const walletValue: WalletContextState = useMemo(
+    () => ({
+      connected,
+      publicKey,
+      walletName,
+      balances,
+      accounts,
+      currentAccountIndex,
+      connect,
+      disconnect,
+      getWallets,
+      reconnecting,
+      refreshBalances,
+      switchAccount,
+      sendPayment: connected ? sendPayment : undefined,
+      walletNetworkPassphrase,
+      networkMismatch,
+    }),
+    // `balances` is intentionally included here: the deprecated field on
+    // WalletContextState must stay in sync. Components that re-render too
+    // often on balance changes should migrate to `useWalletBalances()`.
+    [
+      connected,
+      publicKey,
+      walletName,
+      balances,
+      accounts,
+      currentAccountIndex,
+      connect,
+      disconnect,
+      getWallets,
+      reconnecting,
+      refreshBalances,
+      switchAccount,
+      sendPayment,
+      walletNetworkPassphrase,
+      networkMismatch,
+    ],
+  );
 
-  const configValue: WalletConfigContextState = {
-    activeNetworkKey,
-    horizonUrl: activeHorizonUrl,
-    sorobanUrl: activeSorobanUrl,
-    network: activeNetworkPassphrase,
-    switchNetwork,
-    networks,
-    addCustomNetwork,
-    removeCustomNetwork,
-  };
+  const configValue: WalletConfigContextState = useMemo(
+    () => ({
+      activeNetworkKey,
+      horizonUrl: activeHorizonUrl,
+      sorobanUrl: activeSorobanUrl,
+      network: activeNetworkPassphrase,
+      switchNetwork,
+      networks,
+      addCustomNetwork,
+      removeCustomNetwork,
+    }),
+    [
+      activeNetworkKey,
+      activeHorizonUrl,
+      activeSorobanUrl,
+      activeNetworkPassphrase,
+      switchNetwork,
+      networks,
+      addCustomNetwork,
+      removeCustomNetwork,
+    ],
+  );
 
   return (
     <WalletConfigContext.Provider value={configValue}>
-      <WalletContext.Provider value={walletValue}>
-        {children}
-      </WalletContext.Provider>
+      <WalletBalancesContext.Provider value={balances}>
+        <WalletContext.Provider value={walletValue}>
+          {children}
+        </WalletContext.Provider>
+      </WalletBalancesContext.Provider>
     </WalletConfigContext.Provider>
   );
 }
@@ -945,4 +992,27 @@ export function useWallet(): WalletContextState {
  */
 export function useWalletConfig(): WalletConfigContextState | undefined {
   return useContext(WalletConfigContext);
+}
+
+/**
+ * Hook to subscribe only to the wallet's balance list (#1415).
+ *
+ * Balances refresh frequently (after every payment, on reconnect, etc.).
+ * Consuming from this dedicated context instead of `useWallet().balances`
+ * means only components that actually display balances re-render on each
+ * refresh — components that only need `connected`, `publicKey`, or the
+ * callbacks are unaffected.
+ *
+ * Must be used within a `WalletProvider`.
+ *
+ * @example
+ * ```tsx
+ * function BalanceDisplay() {
+ *   const balances = useWalletBalances();
+ *   return <ul>{balances.map(b => <li key={b.asset_code}>{b.balance}</li>)}</ul>;
+ * }
+ * ```
+ */
+export function useWalletBalances(): Balance[] {
+  return useContext(WalletBalancesContext);
 }

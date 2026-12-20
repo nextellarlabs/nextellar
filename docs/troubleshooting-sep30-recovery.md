@@ -128,3 +128,95 @@ no longer matches what it was told to expect at `register()` time.
    step) before issuing a valid `recoveryToken`, confirm that flow completed
    successfully first — an expired or already-used token also surfaces as a
    409 or 400 from most implementations.
+
+---
+
+## 6. Recovery server returns 403 Forbidden on `register` or `recover` (#1425)
+
+### Error Message
+```text
+SEP-30 request failed (403): <server-provided detail>
+```
+
+### Cause (most common: missing JWT on `recover`)
+`recoverSep30Account` now requires an `authToken` (SEP-10 / SEP-45 JWT) for
+the `POST /accounts/{address}` recovery call, per SEP-30 §4.2. Earlier
+versions of this library omitted the JWT on recover, so anchors that enforce
+authentication at that endpoint surfaced this error. If you recently upgraded
+and started seeing 403s on recovery calls, verify that you are passing
+`authToken` to `recoverSep30Account`.
+
+### Fix / Resolution
+1. Always pass `authToken` to both `registerSep30Account` and
+   `recoverSep30Account`.
+2. The token must be a valid SEP-10 or SEP-45 JWT scoped to `accountId`.
+3. If the token has expired, re-run the SEP-10 / SEP-45 auth flow.
+
+---
+
+## 7. Routes returning 404 after route-shape change (#1425)
+
+### Error Message
+```text
+SEP-30 request failed (404): <server-provided detail>
+```
+
+### Cause
+`lib/sep30.ts` was updated in #1425 to use the SEP-30 spec-compliant routes:
+
+| Operation | Old (incorrect)                        | New (correct)                    |
+|-----------|----------------------------------------|----------------------------------|
+| Register  | `POST /accounts/{id}/signers`          | `PUT /accounts/{id}`             |
+| Recover   | `POST /accounts/{id}/recover`          | `POST /accounts/{id}`            |
+| Sign      | *(absent)*                             | `POST /accounts/{id}/sign/{key}` |
+
+If the anchor's recovery server returns 404 on register or recover after the
+update, its URL routing may differ from the spec.
+
+### Fix / Resolution
+1. Consult the anchor's own developer documentation to confirm its route
+   shapes.
+2. If the anchor uses non-spec routes, file a bug with the anchor — the
+   SEP-30 spec is the authoritative reference.
+3. For anchors that have not yet updated, the old route pattern can be
+   reproduced by calling `fetch` directly until the anchor ships the fix.
+
+---
+
+## 8. `http://` server URL rejected (#1425)
+
+### Error Message
+```text
+SEP-30: server URL must use https (got "http://…"). Pass allowHttp: true to disable this check in development.
+```
+
+### Cause
+`lib/sep30.ts` now enforces HTTPS on all server URLs before making any
+network request. Calling `registerSep30Account`, `recoverSep30Account`, or
+`signSep30Transaction` with an `http://` URL throws immediately without
+sending any data over the network.
+
+### Fix / Resolution
+- In production, always use `https://` URLs.
+- In development (local test servers, `stellar-local` Docker stack), pass
+  `allowHttp: true` in the request options to bypass the check.
+
+---
+
+## 9. URL-encoded account IDs look different in server logs (#1425)
+
+### Symptom
+Server access logs show paths like `/accounts/GACCOUNT%2BTEST` instead of
+`/accounts/GACCOUNT+TEST`.
+
+### Cause
+`lib/sep30.ts` now passes account IDs through `encodeURIComponent` before
+inserting them into the URL path. For standard Stellar G-addresses (base32
+alphabet: `A–Z`, `2–7`, no special characters) the encoding is a no-op and
+the URLs are unchanged. The encoding only fires for account IDs containing
+characters with reserved URL meanings — which standard addresses never do.
+
+### Fix / Resolution
+No action needed for standard G-addresses. If you are testing with synthetic
+account IDs that contain special characters, the percent-encoded form is the
+correct and spec-compliant representation.
