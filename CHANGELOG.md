@@ -128,6 +128,7 @@ Pull requests that change files under `src/templates/` must add an entry under
   `sendTransactionWithRetry`, tolerate transient network errors up to a
   configurable limit in `pollTransactionStatus`, and accept `timeout`/`timeoutMs`
   and `AbortSignal` options. (#1393)
+- `WalletProvider` in `default` and `js-template` now clears wallet connection state and persisted storage inside `finally` during `disconnect()`, and surfaces disconnect errors through the provider's `error` state and `console.error`. (#1410)
 - `default` template `package.json` had a missing comma and a duplicate
   `lucide-react` entry, so scaffolded apps could not install and Jest could not
   resolve any file under the template.

@@ -184,6 +184,8 @@ interface WalletContextState {
    * unknown network is not evidence of a mismatch.
    */
   networkMismatch: boolean;
+  /** Most recent wallet connection or disconnection error message, if any. */
+  error?: string | null;
 }
 
 /**
@@ -307,6 +309,7 @@ export function WalletProvider({
   // in flight (#910).
   const [reconnecting, setReconnecting] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<SubmissionStatus>('idle');
+  const [error, setError] = useState<string | null>(null);
 
   // Consecutive connect() failures, used to compute the backoff delay for
   // the *next* attempt. Not component state — it must not trigger a
@@ -461,6 +464,7 @@ export function WalletProvider({
     }
 
     try {
+      setError(null);
       // Get fresh kit instance (handles dynamic options)
       const { kit, WalletNetwork } = await loadWalletKit();
       const walletNetwork = activeNetworkKey === 'mainnet' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET;
@@ -559,10 +563,11 @@ export function WalletProvider({
         modalTitle: "Connect to your favorite wallet",
         onWalletSelected,
       });
-    } catch (error) {
+    } catch (err) {
       connectFailureCountRef.current += 1;
-      console.error('Failed to connect wallet:', error);
-      throw error;
+      setError(err instanceof Error ? err.message : String(err));
+      console.error('Failed to connect wallet:', err);
+      throw err;
     }
   }, [activeNetworkKey, saveAccountsToStorage]);
 
@@ -570,9 +575,14 @@ export function WalletProvider({
    * Disconnect wallet and clear state
    */
   const disconnect = useCallback(async () => {
+    setError(null);
     try {
       const { kit } = await loadWalletKit();
       await kit().disconnect();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      console.error('Failed to disconnect wallet:', err);
+    } finally {
       setConnected(false);
       setPublicKey(undefined);
       setWalletName(undefined);
@@ -593,8 +603,6 @@ export function WalletProvider({
       storage.remove('stellar_wallet_id');
       storage.remove('stellar_wallet_address');
       storage.remove('stellar_wallet_name');
-    } catch (error) {
-      console.error('Failed to disconnect wallet:', error);
     }
   }, [accountsStorageKey, accountIndexStorageKey]);
 
@@ -924,6 +932,7 @@ export function WalletProvider({
       paymentStatus,
       walletNetworkPassphrase,
       networkMismatch,
+      error,
     }),
     // `balances` is intentionally included here: the deprecated field on
     // WalletContextState must stay in sync. Components that re-render too
@@ -945,6 +954,7 @@ export function WalletProvider({
       paymentStatus,
       walletNetworkPassphrase,
       networkMismatch,
+      error,
     ],
   );
 
