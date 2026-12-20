@@ -26,6 +26,9 @@ import {
   Address,
   Keypair,
   StellarToml,
+  StrKey,
+  hash,
+  scValToNative,
   type SigningCallback,
 } from '@stellar/stellar-sdk';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -219,26 +222,93 @@ export interface VerifySep45ChallengeOptions {
   webAuthDomain: string;
   /** The Client Account address that was requested. */
   account: string;
+  /** The active network passphrase to verify `network_passphrase` and the server signature against. */
+  networkPassphrase: string;
   /** Client Domain, if one was included in the challenge request. */
   clientDomain?: string;
+  /** Expected Client Domain `SIGNING_KEY` (`G...`), if `clientDomain` is set. */
+  clientDomainAccount?: string;
+}
+
+/**
+ * Cryptographically verifies that `entry` carries a valid Ed25519 Soroban
+ * authorization signature produced by `serverSigningKey` for `networkPassphrase`.
+ */
+function verifyServerAuthorizationSignature(
+  entry: xdr.SorobanAuthorizationEntry,
+  addressCredentials: xdr.SorobanAddressCredentials,
+  serverSigningKey: string,
+  networkPassphrase: string,
+): void {
+  const sigVal = addressCredentials.signature();
+  if (sigVal.switch().name === 'scvVoid') {
+    throw new Error('verifySep45Challenge: Server Account entry is missing a signature.');
+  }
+  if (sigVal.switch().name !== 'scvVec') {
+    throw new Error('verifySep45Challenge: Server Account entry signature is malformed.');
+  }
+
+  let decoded: unknown;
+  try {
+    decoded = scValToNative(sigVal);
+  } catch {
+    throw new Error('verifySep45Challenge: Server Account entry signature is malformed.');
+  }
+
+  if (!Array.isArray(decoded) || decoded.length === 0) {
+    throw new Error('verifySep45Challenge: Server Account entry signature is malformed.');
+  }
+
+  const networkId = hash(Buffer.from(networkPassphrase));
+  const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+    new xdr.HashIdPreimageSorobanAuthorization({
+      networkId,
+      nonce: addressCredentials.nonce(),
+      invocation: entry.rootInvocation(),
+      signatureExpirationLedger: addressCredentials.signatureExpirationLedger(),
+    }),
+  );
+  const payload = hash(preimage.toXDR());
+  const serverKeypair = Keypair.fromPublicKey(serverSigningKey);
+  const expectedRawKey = StrKey.decodeEd25519PublicKey(serverSigningKey);
+
+  const valid = decoded.some((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const { public_key: pubKey, signature } = item as {
+      public_key?: unknown;
+      signature?: unknown;
+    };
+    if (!(pubKey instanceof Uint8Array) || !(signature instanceof Uint8Array)) return false;
+    const pubBuf = Buffer.from(pubKey);
+    const sigBuf = Buffer.from(signature);
+    if (!pubBuf.equals(expectedRawKey) || sigBuf.length !== 64) return false;
+    try {
+      return serverKeypair.verify(payload, sigBuf);
+    } catch {
+      return false;
+    }
+  });
+
+  if (!valid) {
+    throw new Error(
+      'verifySep45Challenge: Server Account entry signature is invalid for SIGNING_KEY.',
+    );
+  }
 }
 
 /**
  * Performs the client-side verification steps SEP-45 requires **before**
  * signing anything (spec "authentication flow", steps 4-9):
+ * - compares `challenge.networkPassphrase` (when present) against the active `networkPassphrase`
  * - every entry has no sub-invocations
  * - every entry's `contract_address` matches `WEB_AUTH_CONTRACT_ID`
  * - every entry's function is `web_auth_verify`
  * - the `args` map matches across all entries and matches the expected values
- * - there is an entry credentialed to the Server Account
+ * - there is an entry credentialed to the Server Account whose Ed25519 signature
+ *   cryptographically verifies against `SIGNING_KEY` and `networkPassphrase`
  * - there is an entry credentialed to the Client Account
- *
- * Does **not** verify the Server Account's cryptographic signature itself —
- * that requires simulating/executing against the network (SEP-45 step: "the
- * Client simulates the transaction... to ensure no unintended side
- * effects"), which is left to the caller since it needs a configured RPC
- * client. This function only performs the structural/args checks that are
- * pure functions of the challenge payload.
+ * - when `clientDomain` is set, validates `client_domain_account` and an unsigned
+ *   authorization entry credentialed to it
  *
  * @throws with a message identifying which check failed.
  * @returns the shared, verified args map (useful for reading `nonce`, etc.)
@@ -247,7 +317,28 @@ export function verifySep45Challenge(
   challenge: Sep45Challenge,
   opts: VerifySep45ChallengeOptions,
 ): Sep45ChallengeArgs {
-  const { contractId, serverSigningKey, homeDomain, webAuthDomain, account, clientDomain } = opts;
+  const {
+    contractId,
+    serverSigningKey,
+    homeDomain,
+    webAuthDomain,
+    account,
+    networkPassphrase,
+    clientDomain,
+    clientDomainAccount,
+  } = opts;
+
+  if (!networkPassphrase) {
+    throw new Error('verifySep45Challenge: "networkPassphrase" is required.');
+  }
+  if (
+    challenge.networkPassphrase !== undefined &&
+    challenge.networkPassphrase !== networkPassphrase
+  ) {
+    throw new Error(
+      `verifySep45Challenge: challenge "network_passphrase" ("${challenge.networkPassphrase}") does not match the active network.`,
+    );
+  }
 
   if (challenge.entries.length === 0) {
     throw new Error('verifySep45Challenge: challenge contains no authorization entries.');
@@ -256,6 +347,7 @@ export function verifySep45Challenge(
   let sharedArgs: Sep45ChallengeArgs | undefined;
   let hasServerEntry = false;
   let hasClientEntry = false;
+  let hasClientDomainEntry = false;
 
   for (const entry of challenge.entries) {
     const invocation = entry.rootInvocation();
@@ -290,7 +382,6 @@ export function verifySep45Challenge(
         }
       }
     }
-
   }
 
   if (!sharedArgs) {
@@ -309,8 +400,20 @@ export function verifySep45Challenge(
   if (sharedArgs.web_auth_domain_account !== serverSigningKey) {
     throw new Error('verifySep45Challenge: "web_auth_domain_account" does not match the Server Account.');
   }
-  if (clientDomain && sharedArgs.client_domain !== clientDomain) {
-    throw new Error('verifySep45Challenge: "client_domain" does not match the requested Client Domain.');
+  if (clientDomain) {
+    if (sharedArgs.client_domain !== clientDomain) {
+      throw new Error('verifySep45Challenge: "client_domain" does not match the requested Client Domain.');
+    }
+    if (!sharedArgs.client_domain_account) {
+      throw new Error(
+        'verifySep45Challenge: "client_domain_account" is required when clientDomain is set.',
+      );
+    }
+    if (clientDomainAccount && sharedArgs.client_domain_account !== clientDomainAccount) {
+      throw new Error(
+        'verifySep45Challenge: "client_domain_account" does not match the expected Client Domain Account.',
+      );
+    }
   }
 
   for (const entry of challenge.entries) {
@@ -322,13 +425,22 @@ export function verifySep45Challenge(
     const holderAddress = scAddressToString(scAddress);
 
     if (holderAddress === serverSigningKey) {
-      if (addressCredentials.signature().switch().name === 'scvVoid') {
-        throw new Error('verifySep45Challenge: Server Account entry is missing a signature.');
-      }
+      verifyServerAuthorizationSignature(
+        entry,
+        addressCredentials,
+        serverSigningKey,
+        networkPassphrase,
+      );
       hasServerEntry = true;
-    }
-    if (holderAddress === account) {
+    } else if (holderAddress === account) {
       hasClientEntry = true;
+    } else if (clientDomain && holderAddress === sharedArgs.client_domain_account) {
+      if (addressCredentials.signature().switch().name !== 'scvVoid') {
+        throw new Error(
+          'verifySep45Challenge: Client Domain Account entry must be unsigned.',
+        );
+      }
+      hasClientDomainEntry = true;
     }
   }
 
@@ -337,6 +449,11 @@ export function verifySep45Challenge(
   }
   if (!hasClientEntry) {
     throw new Error('verifySep45Challenge: no authorization entry is credentialed to the Client Account.');
+  }
+  if (clientDomain && !hasClientDomainEntry) {
+    throw new Error(
+      'verifySep45Challenge: no authorization entry is credentialed to the Client Domain Account.',
+    );
   }
 
   // Verify every entry's contract_address matches WEB_AUTH_CONTRACT_ID.
