@@ -276,8 +276,10 @@ On mount, `WalletProvider` tries to restore a saved session by calling
 
 1. **The network is chosen.** The network passphrase comes from
    `opts.networkPassphrase`, falling back to the module's own `network`. The kit
-   always fills `opts.networkPassphrase` from its own selected network, which
-   `stellar-wallet-kit.ts` sets from the scaffold-time `{{NETWORK}}` value.
+   always fills `opts.networkPassphrase` from its own selected network.
+   `getKit(network)` in `stellar-wallet-kit.ts` builds the kit (and the Ledger
+   module) for the network it is given, falling back to the scaffold-time
+   `{{NETWORK}}` value, and rebuilds both when the network changes (#797).
 2. **The XDR is parsed** with `TransactionBuilder.fromXDR(xdr, networkPassphrase)`.
 3. **The signer is resolved.** Inside the request queue, the adapter resolves the
    signer for `path` (default `44'/148'/0'`). If `getAddress()` already ran for
