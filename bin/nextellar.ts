@@ -396,12 +396,17 @@ program
     "bundle size threshold in bytes (default: 50MB)",
     "52428800",
   )
+  .option(
+    "--include-env",
+    "include .env and .env.* files in the deployment bundle (unsafe; secret scanning still runs)",
+  )
   .option("--verbose", "print additional diagnostic output on failure")
   .option("--debug", "alias for --verbose")
   .action(
     async (cmdOpts: {
       dryRun?: boolean;
       sizeThreshold?: string;
+      includeEnv?: boolean;
       verbose?: boolean;
       debug?: boolean;
     }) => {
@@ -433,6 +438,7 @@ program
           cwd: process.cwd(),
           dryRun: !!cmdOpts.dryRun,
           sizeThreshold,
+          includeEnv: !!cmdOpts.includeEnv,
           onProgress: spinner
             ? (progress: BundleProgress) => {
                 const pct =
