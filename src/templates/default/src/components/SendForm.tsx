@@ -9,6 +9,7 @@ import { MEMO_TYPES, validateMemo, type MemoType, type PaymentMemo } from '../li
 import { isValidDestinationAddress, isMuxedAddress, decodeDestinationAddress } from '../lib/muxedAccount';
 import TransactionStatusBadge from './TransactionStatusBadge';
 import MemoInput from './MemoInput';
+import { useTranslation } from '../contexts/I18nProvider';
 
 type FormState = 'idle' | 'submitting' | 'success' | 'error' | 'awaiting_sponsor';
 
@@ -53,6 +54,7 @@ function shortKey(key: string): string {
  * sponsor to sign and submit themselves (e.g. paste into their own wallet).
  */
 export default function SendForm() {
+  const { t } = useTranslation();
   const { connected, publicKey, sendPayment } = useWallet();
   const { balances } = useStellarBalances(publicKey || undefined);
   const [to, setTo] = useState('');
@@ -369,15 +371,12 @@ export default function SendForm() {
           className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40"
         >
           <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
-            This transaction is signed and ready, but needs the fee sponsor&apos;s
-            signature before it can be submitted. This wallet has no way to sign
-            on the sponsor&apos;s behalf — copy the XDR below and have the sponsor
-            sign and submit it from their own wallet.
+            {t('send.sponsorInstructions')}
           </p>
           <textarea
             readOnly
             value={feeBumpXdr}
-            aria-label="Unsigned fee-bump transaction XDR"
+            aria-label={t('send.sponsorXdrAriaLabel')}
             rows={4}
             className="w-full rounded border border-amber-300 bg-white px-2 py-1.5 font-mono text-[11px] text-gray-800 dark:border-amber-700 dark:bg-gray-900 dark:text-gray-200"
             onFocus={(e) => e.currentTarget.select()}

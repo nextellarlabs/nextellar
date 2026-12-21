@@ -85,8 +85,8 @@ export default function SorobanFeeBreakdown({
   }, [callName, contractId, hook.simulateContractCall, preview, simulation, simulationResult]);
 
   const current = simulation ?? simulationResult ?? preview ?? autoSimulation;
-  const loading = loadingProp ?? hook.loading;
-  const error = errorProp ?? hook.error;
+  const loading = loadingProp ?? (current ? false : hook.loading);
+  const error = errorProp ?? (current ? null : hook.error);
 
   const normalized = useMemo(() => {
     if (!current) return undefined;

@@ -40,6 +40,8 @@ export const en = {
     destinationPlaceholder: 'GABC...1234 or name*domain.com',
     resolvesTo: 'Resolves to {address}',
     memoType: 'Memo type',
+    sponsorInstructions: "This transaction is signed and ready, but needs the fee sponsor's signature before it can be submitted. This wallet has no way to sign on the sponsor's behalf — copy the XDR below and have the sponsor sign and submit it from their own wallet.",
+    sponsorXdrAriaLabel: 'Unsigned fee-bump transaction XDR',
   },
   orderBook: {
     title: 'Order book',
