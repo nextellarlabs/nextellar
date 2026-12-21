@@ -1,0 +1,7 @@
+{
+  "name": "upgrade-js-fixture",
+  "private": true,
+  "dependencies": {
+    "@stellar/stellar-sdk": "^12.0.0"
+  }
+}
