@@ -423,6 +423,10 @@ program
     "--fail-on-size",
     "exit non-zero when the bundle exceeds --size-threshold",
   )
+  .option(
+    "--include-env",
+    "include .env and .env.* files in the deployment bundle (unsafe; secret scanning still runs)",
+  )
   .option("--verbose", "print additional diagnostic output on failure")
   .option("--debug", "alias for --verbose")
   .action(
@@ -430,6 +434,7 @@ program
       dryRun?: boolean;
       sizeThreshold?: string;
       failOnSize?: boolean;
+      includeEnv?: boolean;
       verbose?: boolean;
       debug?: boolean;
     }) => {
@@ -462,6 +467,7 @@ program
           dryRun: !!cmdOpts.dryRun,
           sizeThreshold,
           failOnSize: !!cmdOpts.failOnSize,
+          includeEnv: !!cmdOpts.includeEnv,
           onProgress: spinner
             ? (progress: BundleProgress) => {
                 const pct =
