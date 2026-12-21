@@ -22,6 +22,18 @@ Preferences are stored in `~/.nextellar/config.json`.
 - Environment override: `NEXTELLAR_TELEMETRY_DISABLED=1|true|yes|on` (case-insensitive)
 - Persistent opt-out: `nextellar telemetry disable`
 
+## Custom Endpoint Override
+
+By default, events are sent to `https://nextellar.dev/api/telemetry`. Set `NEXTELLAR_TELEMETRY_ENDPOINT` to send them to a different URL, for example a local collector during development.
+
+The override is validated before anything is sent:
+
+- `https://` URLs are accepted.
+- `http://` URLs are accepted only when the host is exactly `localhost` or `127.0.0.1`.
+- Everything else is rejected, including `http://` URLs to any other host (such as `http://example.com` or `http://localhost.example.com`), IPv6 loopback (`http://[::1]`), other schemes, and values that are not valid URLs.
+
+When an override is rejected, the event is skipped: nothing is sent, and Nextellar does not fall back to the default endpoint. With `--verbose` (or `--debug`), a single warning is printed per run; the rejected value is not echoed, since it may contain credentials. An empty value is treated as unset.
+
 ## Data Collected
 
 Only this payload is sent for scaffold events:
