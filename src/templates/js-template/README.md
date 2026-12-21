@@ -419,7 +419,7 @@ export default function DepositButton({ transferServer, authToken }) {
 
 ### `useSep30Recovery`
 
-Registers an account's recovery signers with a SEP-30 recovery server and requests recovery signatures when a device key is lost.
+Registers an account's recovery identities with a SEP-30 recovery server and requests recovery signatures when a device key is lost.
 
 ```jsx
 import { useSep30Recovery } from "@/hooks/useSep30Recovery";
@@ -428,7 +428,11 @@ export default function RecoverySetup({ accountId, authToken }) {
   const { register, loading, error } = useSep30Recovery({ homeDomain: "example.com" });
 
   const handleRegister = () =>
-    register({ accountId, authToken, signers: ["GRECOVERYSIGNERKEY..."] });
+    register({
+      accountId,
+      authToken,
+      identities: [{ role: "owner", auth_methods: [{ type: "email", value: "you@example.com" }] }],
+    });
 
   return (
     <div>

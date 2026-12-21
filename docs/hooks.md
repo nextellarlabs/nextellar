@@ -1161,7 +1161,7 @@ function TokenActions({
 
 ### `useSep10Auth(options)`
 
-Signs the user in to an anchor with [SEP-10](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md) web authentication and returns the JWT that `useSep6`, `useSep24Interactive` and `useSep38Quote` take as `authToken`:
+Signs the user in to an anchor with [SEP-10](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md) web authentication and returns the JWT that `useSep6`, `useSep24Interactive`, `useSep31Send` and `useSep38Quote` take as `authToken`:
 
 1. Reads `WEB_AUTH_ENDPOINT` and `SIGNING_KEY` from the home domain's `stellar.toml`, unless you pass `authEndpoint` and `serverSigningKey`.
 2. Fetches the challenge transaction for the account.
@@ -1335,6 +1335,92 @@ function Deposit({ transferServer, jwt, account }: { transferServer: string; jwt
 }
 ```
 
+### `useSep31Send(options)`
+
+Sends a [SEP-31](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0031.md) cross-border payment to a receiving anchor. Covers `GET /info`, `POST /transactions`, building the Stellar payment with the memo returned by the anchor, and polling `GET /transactions/:id` until a terminal status is reached.
+
+Discover the server URL from `stellar.toml`'s `DIRECT_PAYMENT_SERVER`. Get the `authToken` from [`useSep10Auth`](#usesep10authoptions). Submit KYC via [`useSep12Kyc`](#usesep12kycoptions) first if the anchor requires it.
+
+**Signature:**
+```typescript
+function useSep31Send(options: UseSep31SendOptions): UseSep31SendReturn
+```
+
+**Options:**
+- `directPaymentServer` (string, required): The anchor's SEP-31 base URL (`DIRECT_PAYMENT_SERVER` from `stellar.toml`).
+- `horizonUrl` (string): Horizon server used to load the sender account and submit the payment. Defaults to `'https://horizon-testnet.stellar.org'`.
+- `network` (`'TESTNET' | 'PUBLIC'`): Stellar network. Defaults to `'TESTNET'`.
+- `fetchImpl` (`typeof fetch`): Custom fetch, e.g. for tests.
+- `pollIntervalMs` (number): How often to poll `GET /transactions/:id` while `status === 'pending'`. Set to `0` to disable automatic polling. Defaults to `5000`.
+- `onUpdate` (`(record: Sep31TransactionRecord) => void`): Called on every transaction status update during polling.
+
+**Returns:**
+- `getInfo()`: `GET /info`. Stores a `Sep31Info` (keyed by asset code, with `enabled`, limits, fees, `senderFields`, `receiverFields`) in `info`. Call first to verify the asset is supported.
+- `send(params)`: Runs the full flow — `POST /transactions`, builds and submits the Stellar payment to `stellarAccountId` with `stellarMemo`, then starts polling. Accepts a `secret` for dev-only inline signing; without it the hook transitions to `'pending'` and the caller must sign and submit the payment using the `pendingTx` account and memo.
+- `pollTransaction(id, authToken)`: Polls `GET /transactions/:id` once. Useful for manual refresh outside the automatic polling loop.
+- `stopPolling()`: Stops any in-progress polling without resetting other state.
+- `reset()`: Clears all state and stops polling.
+- `info`: Last `Sep31Info` from `getInfo()`.
+- `pendingTx`: The `Sep31Transaction` returned by `POST /transactions` — has `id`, `stellarAccountId`, `stellarMemoType`, and `stellarMemo`.
+- `transaction`: Most recent `Sep31TransactionRecord` from polling.
+- `status`: `'idle' | 'loading' | 'pending' | 'completed' | 'failed' | 'error'`.
+- `loading` (boolean), `error` (Error | null).
+
+**Example:**
+```tsx
+import { useSep31Send } from '@/hooks/useSep31Send';
+
+function CrossBorderPayment({
+  directPaymentServer,
+  jwt,
+  senderAccount,
+}: {
+  directPaymentServer: string;
+  jwt: string;
+  senderAccount: string;
+}) {
+  const sep31 = useSep31Send({
+    directPaymentServer,
+    horizonUrl: 'https://horizon.stellar.org',
+    network: 'PUBLIC',
+    onUpdate: (tx) => console.log('Status update:', tx.status),
+  });
+
+  const handleSend = async () => {
+    // 1. Confirm the asset is supported
+    await sep31.getInfo();
+    if (!sep31.info?.receive.USDC?.enabled) return;
+
+    // 2. Send — POST /transactions + Stellar payment + polling
+    //    Omit `secret` in production and sign the payment with an external wallet.
+    const tx = await sep31.send({
+      assetCode: 'USDC',
+      assetIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+      amount: '100',
+      authToken: jwt,
+      senderAccount,
+      senderId: 'kyc-sender-id',
+      receiverId: 'kyc-receiver-id',
+    });
+    console.log('Anchor transaction id:', tx.id);
+  };
+
+  return (
+    <div>
+      <button disabled={sep31.loading} onClick={handleSend}>
+        Send cross-border payment
+      </button>
+      {sep31.status === 'pending' && <p>Waiting for anchor confirmation…</p>}
+      {sep31.status === 'completed' && <p>Payment completed!</p>}
+      {sep31.status === 'failed' && (
+        <p>Payment failed: {sep31.transaction?.statusMessage}</p>
+      )}
+      {sep31.error && <p>Error: {sep31.error.message}</p>}
+    </div>
+  );
+}
+```
+
 ### `useSep12Kyc(options)`
 
 Reads customer KYC status and submits SEP-9 fields/files to an anchor's [SEP-12](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0012.md) `KYC_SERVER`. No request is made on mount. Both calls require a SEP-10 JWT; SEP-12 is an anchor HTTP API and does not build Stellar transactions or require a network passphrase.
@@ -1455,7 +1541,7 @@ function Deposit({ jwt, account }: { jwt: string; account: string }) {
 
 ### `useSep30Recovery(options?)`
 
-Discovers a SEP-30 recovery server from a domain's `stellar.toml`, registers recovery signers, and requests a signed recovery transaction.
+Discovers a SEP-30 recovery server from a domain's `stellar.toml`, registers recovery identities, and requests a recovery signature.
 
 **Signature:**
 ```typescript
@@ -1466,37 +1552,40 @@ function useSep30Recovery(opts?: UseSep30RecoveryOptions): UseSep30RecoveryRetur
 - `opts.homeDomain` (string, optional): Domain used to discover `RECOVERY_SIGNER` from `stellar.toml` when no server URL is provided.
 - `opts.serverUrl` (string, optional): Default recovery server URL; per-call `serverUrl` values override it.
 - `discover(homeDomain)`: Resolves the domain's recovery server and optional advertised signing key.
-- `register({ accountId, authToken, signers, serverUrl? })`: Registers G-address recovery signers. `authToken` is the authorization token for the request.
-- `recover({ accountId, recoveryToken, serverUrl? })`: Requests a signed recovery transaction using recovery material from the recovery server.
+- `register({ accountId, authToken, identities, serverUrl? })`: Registers recovery identities (`POST /accounts/{address}`). Each identity is `{ role, auth_methods: [{ type, value }] }`; `authToken` is a SEP-10 / SEP-45 JWT.
+- `recover({ accountId, authToken, signingAddress, transaction, serverUrl? })`: Asks the server to sign `transaction` (`POST /accounts/{address}/sign/{signingAddress}`). `authToken` comes from authenticating as one of the registered identities.
 
 **Returns:**
 - `discover(homeDomain)`: Resolves `{ serverUrl, signingKey? }`.
 - `register(params)`: Resolves `void` on success.
-- `recover(params)`: Resolves `{ transaction: string }`.
+- `recover(params)`: Resolves `{ signature: string, network_passphrase: string }`.
 - `loading` (boolean), `error` (`Error | null`).
 
 **Example:**
 ```tsx
 import { useSep30Recovery } from '@/hooks/useSep30Recovery';
 
-function Recovery({ homeDomain, accountId, authToken, signers }: {
+function Recovery({ homeDomain, accountId, identityToken, signingAddress, transaction }: {
   homeDomain: string;
   accountId: string;
-  authToken: string;
-  signers: string[];
+  identityToken: string;
+  signingAddress: string;
+  transaction: string;
 }) {
-  const { discover, register, recover, loading, error } =
-    useSep30Recovery({ homeDomain });
+  const { recover, loading, error } = useSep30Recovery({ homeDomain });
 
-  async function beginRecovery(recoveryToken: string) {
-    const server = await discover(homeDomain);
-    await register({ accountId, authToken, signers, serverUrl: server.serverUrl });
-    const result = await recover({ accountId, recoveryToken, serverUrl: server.serverUrl });
-    // Review and submit the returned signed recovery transaction.
-    console.log(result.transaction);
+  async function beginRecovery() {
+    const result = await recover({
+      accountId,
+      authToken: identityToken,
+      signingAddress,
+      transaction,
+    });
+    // Attach the signature to the transaction, then submit it.
+    console.log(result.signature);
   }
 
-  return <button disabled={loading} onClick={() => beginRecovery('recovery-token')}>
+  return <button disabled={loading} onClick={beginRecovery}>
     {error?.message ?? 'Recover account'}
   </button>;
 }

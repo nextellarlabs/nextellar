@@ -6,10 +6,13 @@
  * Implements the dApp/client side: discovery via `stellar.toml`, registering
  * an account with a recovery server, and requesting recovery signatures.
  *
- * Route alignment (#1425):
- *   Register:  PUT  /accounts/{address}         (body: { identities })
+ * Routes, as defined by SEP-30:
+ *   Register:  POST /accounts/{address}          (body: { identities })
+ *   Update:    PUT  /accounts/{address}          (body: { identities })
  *   Sign:      POST /accounts/{address}/sign/{signing_address}
- *   Recover:   POST /accounts/{address}          (body: { identities })
+ *
+ * SEP-30 has no separate "recover" endpoint: to recover, authenticate as one
+ * of the registered identities and ask the server to sign the transaction.
  *
  * Account IDs in URL path segments are percent-encoded via
  * `encodeURIComponent` so G-addresses containing special characters are
@@ -33,7 +36,7 @@ export interface Sep30RegisterRequest {
   /** Bearer or SEP-10 / SEP-45 JWT authorizing the registration request. */
   authToken: string;
   /**
-   * Recovery identity objects per SEP-30 §PUT /accounts/{address}.
+   * Recovery identity objects per SEP-30 `POST /accounts/<address>`.
    * Each identity carries a `role` and one or more authentication methods.
    */
   identities: Sep30Identity[];
@@ -41,7 +44,7 @@ export interface Sep30RegisterRequest {
   allowHttp?: boolean;
 }
 
-/** A single recovery identity as defined by SEP-30 §4.1. */
+/** A single recovery identity as defined by SEP-30. */
 export interface Sep30Identity {
   role: string;
   auth_methods: Sep30AuthMethod[];
@@ -71,29 +74,18 @@ export interface Sep30SignResponse {
   network_passphrase: string;
 }
 
-export interface Sep30RecoverRequest {
-  serverUrl: string;
-  accountId: string;
-  /**
-   * Recovery identity objects per SEP-30 §POST /accounts/{address}.
-   * Provides proof-of-ownership for each registered identity.
-   */
-  identities: Sep30Identity[];
-  /** SEP-10 / SEP-45 JWT authorizing the recovery request. */
-  authToken: string;
-  /** Allow an `http:` server URL in development/testing (default: false). */
-  allowHttp?: boolean;
-}
+/**
+ * Recovery is a sign request made with a token obtained by authenticating as
+ * one of the account's recovery identities.
+ */
+export type Sep30RecoverRequest = Sep30SignRequest;
 
-export interface Sep30RecoverResponse {
-  transaction: string;
-  network_passphrase: string;
-}
+export type Sep30RecoverResponse = Sep30SignResponse;
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
 function assertHttps(url: string, allowHttp = false): void {
-  if (!allowHttp && url.startsWith('http:')) {
+  if (!allowHttp && /^http:/i.test(url)) {
     throw new Error(
       `SEP-30: server URL must use https (got "${url}"). Pass allowHttp: true to disable this check in development.`,
     );
@@ -140,39 +132,53 @@ export async function discoverSep30RecoveryServer(
   return { serverUrl, signingKey: toml.SIGNING_KEY };
 }
 
-/**
- * Register (or update) an account's recovery identities on a SEP-30 server.
- *
- * Uses `PUT /accounts/{address}` per SEP-30 §4.1.
- * The account address is percent-encoded in the path.
- * Requires `authToken` (SEP-10 / SEP-45 JWT).
- */
-export async function registerSep30Account(
+function accountUrl(serverUrl: string, accountId: string): string {
+  return `${serverUrl.replace(/\/$/, '')}/accounts/${encodeURIComponent(accountId)}`;
+}
+
+async function sendIdentities(
+  method: 'POST' | 'PUT',
   request: Sep30RegisterRequest,
 ): Promise<void> {
   assertHttps(request.serverUrl, request.allowHttp);
-  const base = request.serverUrl.replace(/\/$/, '');
-  await sep30Fetch(`${base}/accounts/${encodeURIComponent(request.accountId)}`, {
-    method: 'PUT',
+  await sep30Fetch(accountUrl(request.serverUrl, request.accountId), {
+    method,
     authToken: request.authToken,
     body: JSON.stringify({ identities: request.identities }),
   });
 }
 
 /**
- * Request a signature on a transaction from the SEP-30 server.
- *
- * Uses `POST /accounts/{address}/sign/{signing_address}` per SEP-30 §4.3.
- * Both address segments are percent-encoded in the path.
- * Requires `authToken` (SEP-10 / SEP-45 JWT).
+ * Register an account's recovery identities on a SEP-30 server
+ * (`POST /accounts/{address}`). Requires a SEP-10 / SEP-45 JWT.
+ */
+export async function registerSep30Account(
+  request: Sep30RegisterRequest,
+): Promise<void> {
+  await sendIdentities('POST', request);
+}
+
+/**
+ * Replace the recovery identities of an already registered account
+ * (`PUT /accounts/{address}`). Requires a SEP-10 / SEP-45 JWT.
+ */
+export async function updateSep30Account(
+  request: Sep30RegisterRequest,
+): Promise<void> {
+  await sendIdentities('PUT', request);
+}
+
+/**
+ * Request a signature on a transaction from the SEP-30 server
+ * (`POST /accounts/{address}/sign/{signing_address}`).
+ * Requires a SEP-10 / SEP-45 JWT.
  */
 export async function signSep30Transaction(
   request: Sep30SignRequest,
 ): Promise<Sep30SignResponse> {
   assertHttps(request.serverUrl, request.allowHttp);
-  const base = request.serverUrl.replace(/\/$/, '');
   return sep30Fetch<Sep30SignResponse>(
-    `${base}/accounts/${encodeURIComponent(request.accountId)}/sign/${encodeURIComponent(request.signingAddress)}`,
+    `${accountUrl(request.serverUrl, request.accountId)}/sign/${encodeURIComponent(request.signingAddress)}`,
     {
       method: 'POST',
       authToken: request.authToken,
@@ -182,25 +188,12 @@ export async function signSep30Transaction(
 }
 
 /**
- * Recover an account by submitting authenticated identity proofs to the
- * SEP-30 server.
- *
- * Uses `POST /accounts/{address}` per SEP-30 §4.2.
- * The account address is percent-encoded in the path.
- * Requires `authToken` (SEP-10 / SEP-45 JWT).
+ * Recover an account: get the recovery server's signature on a transaction
+ * that replaces the lost key. `authToken` must come from authenticating as
+ * one of the registered recovery identities.
  */
 export async function recoverSep30Account(
   request: Sep30RecoverRequest,
 ): Promise<Sep30RecoverResponse> {
-  assertHttps(request.serverUrl, request.allowHttp);
-  const base = request.serverUrl.replace(/\/$/, '');
-  return sep30Fetch<Sep30RecoverResponse>(
-    `${base}/accounts/${encodeURIComponent(request.accountId)}`,
-    {
-      method: 'POST',
-      authToken: request.authToken,
-      body: JSON.stringify({ identities: request.identities }),
-    },
-  );
+  return signSep30Transaction(request);
 }
-

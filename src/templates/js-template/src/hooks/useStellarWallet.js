@@ -1,6 +1,8 @@
 'use client';
 import { useState, useCallback, useEffect } from 'react';
-import { Horizon, TransactionBuilder, Operation, Networks, Asset, Memo, BASE_FEE } from '@stellar/stellar-sdk';
+import { Horizon, TransactionBuilder, Operation, Networks, Asset, Memo } from '@stellar/stellar-sdk';
+import { resolveBaseFee } from '../lib/horizon-fees';
+import { submitTransactionWithTimeoutRecovery } from '../lib/horizon-submit';
 import { kit } from '../lib/stellar-wallet-kit';
 import { storage } from '../lib/storage';
 
@@ -144,9 +146,14 @@ export function useStellarWallet(horizonUrl = 'https://horizon-testnet.stellar.o
             const asset = opts.asset === 'XLM' || !opts.asset
                 ? Asset.native()
                 : new Asset(opts.asset.code, opts.asset.issuer);
+            const fee = await resolveBaseFee(server, {
+                fee: opts.fee,
+                percentile: opts.feePercentile,
+                maxFeeStroops: opts.maxFeeStroops,
+            });
             // Build transaction
             const txBuilder = new TransactionBuilder(account, {
-                fee: BASE_FEE,
+                fee,
                 networkPassphrase: network,
             });
             // Add payment operation
@@ -166,9 +173,9 @@ export function useStellarWallet(horizonUrl = 'https://horizon-testnet.stellar.o
                 address: publicKey,
                 networkPassphrase: network,
             });
-            // Submit to network
+            // Submit to network with Horizon 504 timeout recovery (#1401)
             const signedTransaction = TransactionBuilder.fromXDR(signedTxXdr, network);
-            const result = await server.submitTransaction(signedTransaction);
+            const result = await submitTransactionWithTimeoutRecovery(server, signedTransaction, opts.timeoutRecovery);
             await refreshBalances(); // Refresh balances after successful payment
             return result;
         }
