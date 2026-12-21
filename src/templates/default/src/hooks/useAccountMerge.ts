@@ -5,10 +5,10 @@ import {
   Horizon,
   Networks,
   Operation,
-  TransactionBuilder,
-  BASE_FEE
+  TransactionBuilder
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
+import { resolveBaseFee } from '../lib/horizon-fees';
 
 /**
  * Network selection for the account merge transaction.
@@ -313,8 +313,9 @@ export function useAccountMerge(
         }
 
         const account = await serverRef.current.loadAccount(params.source);
+        const fee = await resolveBaseFee(serverRef.current, { fee: params.fee });
         const txBuilder = new TransactionBuilder(account, {
-          fee: String(params.fee ?? BASE_FEE),
+          fee,
           networkPassphrase: getNetworkPassphrase()
         });
         txBuilder.addOperation(

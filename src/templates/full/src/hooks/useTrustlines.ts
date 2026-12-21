@@ -8,12 +8,16 @@ import {
   Operation, 
   Networks, 
   Asset,
-  BASE_FEE,
   Transaction
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
 import { classifyHorizonError, toThrowableHorizonError } from '../lib/horizon-errors';
 import { decodeResultCodes } from '../lib/stellarResultCodes';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 /**
  * Trustline interface representing an account's ability to hold a specific issued asset
@@ -56,8 +60,19 @@ export interface TrustlinesState {
   loading: boolean;
   error?: Error | null;
   refresh: () => Promise<void>;
-  buildChangeTrustXDR: (asset: { code: string; issuer: string; limit?: string }) => Promise<string>;
-  submitChangeTrustWithSecret: (xdr: string, secret: string) => Promise<{ success: boolean; hash?: string; raw?: unknown; error?: string }>;
+  buildChangeTrustXDR: (asset: {
+    code: string;
+    issuer: string;
+    limit?: string;
+    fee?: number | string;
+    feePercentile?: FeePercentile;
+    maxFeeStroops?: number | string;
+  }) => Promise<string>;
+  submitChangeTrustWithSecret: (
+    xdr: string,
+    secret: string,
+    submitOpts?: SubmitWithTimeoutOptions
+  ) => Promise<{ success: boolean; hash?: string; raw?: unknown; error?: string }>;
 }
 
 // Default configuration
@@ -359,10 +374,15 @@ export function useTrustlines(
       
       // Create asset
       const stellarAsset = new Asset(asset.code, asset.issuer);
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: asset.fee,
+        percentile: asset.feePercentile,
+        maxFeeStroops: asset.maxFeeStroops,
+      });
 
       // Build transaction
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: getNetworkPassphrase(),
       });
 
@@ -413,7 +433,8 @@ export function useTrustlines(
    */
   const submitChangeTrustWithSecret = useCallback(async (
     xdr: string,
-    secret: string
+    secret: string,
+    submitOpts?: SubmitWithTimeoutOptions
   ): Promise<{ success: boolean; hash?: string; raw?: unknown; error?: string }> => {
     if (!serverRef.current) {
       throw new Error('Horizon server not initialized');
@@ -441,8 +462,12 @@ export function useTrustlines(
       const transaction = new Transaction(xdr, getNetworkPassphrase());
       transaction.sign(keypair);
       
-      // Submit to network
-      const result = await serverRef.current.submitTransaction(transaction);
+      // Submit to network with Horizon 504 timeout recovery (#1401)
+      const result = await submitTransactionWithTimeoutRecovery(
+        serverRef.current,
+        transaction,
+        submitOpts
+      );
       
       // Refresh trustlines after successful submission
       await refresh();

@@ -9,11 +9,12 @@ import {
   Networks, 
   Asset,
   Memo,
-  BASE_FEE,
   Transaction
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
 import { decodeResultCodes } from '../lib/stellarResultCodes';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import { submitTransactionWithTimeoutRecovery } from '../lib/horizon-submit';
 
 /**
  * Payment parameters for building transactions
@@ -200,9 +201,15 @@ export function useStellarPayment(
         ? Asset.native() 
         : new Asset(params.asset.code, params.asset.issuer);
 
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: (params as PaymentParams & { fee?: number | string }).fee,
+        percentile: (params as PaymentParams & { feePercentile?: FeePercentile }).feePercentile,
+        maxFeeStroops: (params as PaymentParams & { maxFeeStroops?: number | string }).maxFeeStroops,
+      });
+
       // Build transaction
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: getNetworkPassphrase(),
       });
 
@@ -268,8 +275,11 @@ export function useStellarPayment(
       // Parse the signed transaction
       const transaction = new Transaction(signedXdrBase64, getNetworkPassphrase());
       
-      // Submit to network
-      const result = await serverRef.current.submitTransaction(transaction);
+      // Submit to network with Horizon 504 timeout recovery (#1401)
+      const result = await submitTransactionWithTimeoutRecovery(
+        serverRef.current,
+        transaction
+      );
       
       return {
         success: true,
