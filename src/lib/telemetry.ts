@@ -312,11 +312,9 @@ export async function flushTelemetry(): Promise<void> {
     return;
   }
 
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<void>((resolve) => {
-    const timeout = setTimeout(() => {
-      clearTimeout(timeout);
-      resolve();
-    }, TELEMETRY_TIMEOUT_MS);
+    timeout = setTimeout(resolve, TELEMETRY_TIMEOUT_MS);
   });
 
   try {
@@ -328,6 +326,10 @@ export async function flushTelemetry(): Promise<void> {
     ]);
   } catch {
     // Never allow telemetry flush to break CLI commands.
+  } finally {
+    // Clear the race timer so a successful flush does not keep the process
+    // alive until TELEMETRY_TIMEOUT_MS elapses.
+    clearTimeout(timeout);
   }
 }
 

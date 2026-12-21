@@ -535,4 +535,90 @@ describe("telemetry (#945)", () => {
       expect(getTelemetryConfigPath()).toContain("config.json");
     });
   });
+
+  describe("timer lifecycle", () => {
+    const TELEMETRY_TIMEOUT_MS = 3000;
+
+    beforeEach(() => {
+      // Fake only the timer/clock APIs so fs-extra's async I/O still works.
+      jest.useFakeTimers({
+        doNotFake: ["nextTick", "setImmediate", "queueMicrotask"],
+      });
+    });
+
+    afterEach(() => {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    });
+
+    it("flushTelemetry resolves without waiting out the timeout and leaves no timer behind when requests succeed", async () => {
+      await setTelemetryEnabled(true);
+      await trackScaffoldEvent(baseProperties);
+
+      const start = Date.now();
+      await flushTelemetry();
+      const elapsed = Date.now() - start;
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      // The fake clock was never advanced, so any wait on the race timer
+      // would have hung this test instead of resolving.
+      expect(elapsed).toBeLessThan(TELEMETRY_TIMEOUT_MS);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("clears the flush race timer when the request fails", async () => {
+      mockFetch.mockRejectedValue(new Error("network unreachable"));
+      await setTelemetryEnabled(true);
+      await trackScaffoldEvent(baseProperties);
+
+      await expect(flushTelemetry()).resolves.toBeUndefined();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each([
+      ["resolves", () => mockFetch.mockResolvedValue(new Response(null))],
+      ["rejects", () => mockFetch.mockRejectedValue(new Error("nope"))],
+    ])(
+      "clears the abort timer in postTelemetryEvent when fetch %s",
+      async (_label, arrange) => {
+        arrange();
+        await setTelemetryEnabled(true);
+        await trackScaffoldEvent(baseProperties);
+
+        // Let the in-flight request settle without calling flushTelemetry,
+        // so only the abort timer could still be pending.
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(jest.getTimerCount()).toBe(0);
+      },
+    );
+
+    it("keeps the bounded wait: flushTelemetry gives up after TELEMETRY_TIMEOUT_MS when a request hangs", async () => {
+      // Never settles on its own; only rejects once the abort timer fires.
+      mockFetch.mockImplementation(
+        (_url: unknown, init: unknown) =>
+          new Promise((_resolve, reject) => {
+            (init as RequestInit).signal?.addEventListener("abort", () =>
+              reject(new Error("aborted")),
+            );
+          }),
+      );
+      await setTelemetryEnabled(true);
+      await trackScaffoldEvent(baseProperties);
+
+      let settled = false;
+      const flushed = flushTelemetry().then(() => {
+        settled = true;
+      });
+
+      await jest.advanceTimersByTimeAsync(TELEMETRY_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await flushed;
+      expect(settled).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+  });
 });
