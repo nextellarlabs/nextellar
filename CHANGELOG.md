@@ -11,10 +11,13 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Fixed
 
+- Extended `stellarResultCodes` across templates with `tx_fee_bump_inner_failed`, `tx_bad_sponsorship`, `tx_bad_min_seq_age_or_gap`, `tx_malformed`, `tx_soroban_invalid`, `op_src_no_trust`, `op_src_not_authorized`, `op_under_dest_min`, `op_over_source_max`, and `op_not_supported`, added `inner_transaction` decoding for fee-bump errors, and switched `useTrustlines` to `decodeResultCodes`. (#1402)
+- Updated `useHorizonStreaming` (`default` and `js-template`) to resume reconnects from the last received `paging_token`, clear fallback polling and reconnect timers across transitions and unmounts, guard against repeated `onerror` timer stacking, and mark `streaming` true only after stream open or first message. (#1406)
 - Updated `HorizonRateLimiter` to parse both delta-seconds and HTTP-date `Retry-After` values safely, extract headers from both Fetch `Headers` and plain Axios-style objects, record requests after completion, and report the true wait time until the sliding window or cooldown clears; updated `docs/horizon-rate-limiter-guide.md`. (#1408)
 
 ### Added
 
+- Surfaced `buying_liabilities`, `selling_liabilities`, `liquidity_pool_id`, resolved pool assets, and account base reserve requirements in `useStellarBalances` (`default`, `full`, `defi`, `minimal`, `js-template`, `js-defi`, `js-minimal`), and updated `BalanceDisplay` to show available balances net of selling liabilities/reserves and render liquidity pool shares with their pool assets. (#1409)
 - `full` template now ships the wallet and account components
   (`WalletConnectButton`, `AccountSwitcher`, `NetworkSwitcher`,
   `NetworkMismatchBanner`), the UI utilities (`CopyButton`, `EmptyState`,

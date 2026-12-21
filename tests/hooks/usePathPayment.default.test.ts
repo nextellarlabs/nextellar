@@ -4,16 +4,8 @@
 import { jest } from "@jest/globals";
 import { renderHook } from "@testing-library/react";
 
-const {
-  mockLoadAccount,
-  mockSubmitTransaction,
-  mockStrictSendPaths,
-  mockStrictReceivePaths,
-  mockStrictSendPathsCall,
-  mockStrictReceivePathsCall,
-  resetHorizonMocks,
-  createHorizonMock,
-} = await import("../../src/mocks/stellar-horizon-mock.js");
+const { mockStrictSendPathsCall, resetHorizonMocks, createHorizonMock } =
+  await import("../../src/mocks/stellar-horizon-mock.js");
 
 await jest.unstable_mockModule("@stellar/stellar-sdk", async () => {
   const actual = await jest.requireActual<Record<string, unknown>>(
@@ -28,8 +20,6 @@ const { Keypair } =
 const { usePathPayment } =
   await import("../../src/templates/default/src/hooks/usePathPayment.js");
 
-const SENDER = Keypair.random().publicKey();
-const RECIPIENT = Keypair.random().publicKey();
 const USDC = { code: "USDC", issuer: Keypair.random().publicKey() };
 
 describe("usePathPayment (default template) (#1440)", () => {

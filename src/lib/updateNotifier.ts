@@ -3,6 +3,7 @@ import fs from "fs-extra";
 import pc from "picocolors";
 import { isTelemetryDisabledByEnv, isTruthyEnvFlag } from "./telemetry.js";
 import { getNextellarHomeStateDir } from "./nextellar-home.js";
+import { compareVersions } from "./semver.js";
 
 // A function, not a module-load-time constant: tests need to point this at
 // a temp directory, and re-reading the override/homedir per call costs
@@ -45,24 +46,9 @@ async function writeState(state: UpdateCheckState): Promise<void> {
   }
 }
 
-/**
- * Compares two "x.y.z" version strings. Returns true if `latest` is strictly
- * newer than `current`. Deliberately simple (no pre-release/build metadata
- * handling) since the registry's "latest" dist-tag is always a plain
- * release version.
- */
+/** A notice requires two comparable versions and a strict increase in precedence. */
 export function isNewerVersion(current: string, latest: string): boolean {
-  const parse = (v: string) =>
-    v.split(".").map((part) => parseInt(part, 10) || 0);
-  const a = parse(current);
-  const b = parse(latest);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const x = a[i] ?? 0;
-    const y = b[i] ?? 0;
-    if (y > x) return true;
-    if (y < x) return false;
-  }
-  return false;
+  return compareVersions(current, latest) === -1;
 }
 
 async function fetchLatestVersion(): Promise<string | null> {

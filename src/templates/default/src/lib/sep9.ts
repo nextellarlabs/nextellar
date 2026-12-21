@@ -143,6 +143,18 @@ export interface Sep9ValidationError {
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function isValidCalendarDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 /**
  * Validates a partial `Sep9Fields` object without mutating it. Returns an
  * empty array when every present field is well-formed.
@@ -158,7 +170,7 @@ export function validateSep9Fields(fields: Sep9Fields): Sep9ValidationError[] {
   for (const field of SEP9_DATE_FIELDS) {
     const value = fields[field];
     if (value === undefined) continue;
-    if (typeof value !== "string" || !ISO_DATE_RE.test(value)) {
+    if (typeof value !== "string" || !isValidCalendarDate(value)) {
       errors.push({ field, message: `${field} must be an ISO 8601 date (YYYY-MM-DD)` });
     }
   }

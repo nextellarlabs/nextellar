@@ -5,6 +5,8 @@ import pc from "picocolors";
 export interface CleanOptions {
   /** Directory to run from; defaults to process.cwd(). */
   cwd?: string;
+  /** When true, also remove `.nextellar/deploy` bundles and manifests. */
+  deploy?: boolean;
 }
 
 export interface CleanResult {
@@ -14,12 +16,20 @@ export interface CleanResult {
   removed: boolean;
 }
 
+async function removeDeployDir(cwd: string): Promise<void> {
+  const deployDir = path.join(cwd, ".nextellar", "deploy");
+  if (await fs.pathExists(deployDir)) {
+    await fs.remove(deployDir);
+    console.log(pc.green("✔️  Removed .nextellar/deploy"));
+  }
+}
+
 /**
  * Removes the `.nextellar/build` artifact directory for the current project.
  *
- * Only ever targets `<cwd>/.nextellar/build` — it never touches source
- * files, `.nextellar/config.json`, or any other `.nextellar/*` state (e.g.
- * `deploy/`, `install.log`). Safe to run when the directory doesn't exist.
+ * By default this never touches source files, `.nextellar/config.json`, or
+ * `.nextellar/deploy`. Pass `deploy: true` to also remove deploy bundles.
+ * Safe to run when the directory doesn't exist.
  */
 export async function runClean(
   options: CleanOptions = {},
@@ -33,6 +43,7 @@ export async function runClean(
     console.log(
       pc.yellow("ℹ️  Nothing to clean — .nextellar/build does not exist."),
     );
+    if (options.deploy) await removeDeployDir(cwd);
     return { targetDir, removed: false };
   }
 
@@ -45,5 +56,6 @@ export async function runClean(
   }
 
   console.log(pc.green("✔️  Removed .nextellar/build"));
+  if (options.deploy) await removeDeployDir(cwd);
   return { targetDir, removed: true };
 }
