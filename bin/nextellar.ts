@@ -80,19 +80,17 @@ program
     "Soroban RPC endpoint to check (default: from .nextellar/config.json or testnet)",
   )
   .action(
-    async (cmdOpts: {
-      json?: boolean;
-      fix?: boolean;
-      horizonUrl?: string;
-      sorobanUrl?: string;
-    }) => {
+    async (cmdOpts: { json?: boolean; fix?: boolean }, command: Command) => {
+      // The root program also defines --horizon-url/--soroban-url (scaffolding),
+      // which shadow the subcommand's own flags. Read the merged values.
+      const merged = command.optsWithGlobals();
       try {
         const { runDoctor } = await import("../src/lib/doctor.js");
         const exitCode = await runDoctor({
           json: !!cmdOpts.json,
           fix: !!cmdOpts.fix,
-          horizonUrl: cmdOpts.horizonUrl,
-          sorobanUrl: cmdOpts.sorobanUrl,
+          horizonUrl: merged.horizonUrl,
+          sorobanUrl: merged.sorobanUrl,
         });
         await exitWithTelemetry(exitCode);
       } catch (err: any) {

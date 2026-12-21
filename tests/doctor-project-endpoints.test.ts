@@ -155,4 +155,102 @@ describe("doctor project-local endpoint detection", () => {
       expect.arrayContaining([TESTNET_HORIZON, TESTNET_SOROBAN]),
     );
   });
+
+  describe("config.json endpoint validation (#1371)", () => {
+    const commandRunner = jest.fn(async () => ({ ok: true, out: "v20.10.0" }));
+
+    beforeEach(() => {
+      commandRunner.mockClear();
+      setCommandRunnerForTest(commandRunner);
+    });
+
+    const writeConfig = (config: Record<string, unknown>) =>
+      fs.outputJson(path.join(parent, ".nextellar", "config.json"), config);
+
+    it.each([
+      [
+        "malformed horizonUrl",
+        { horizonUrl: "not-a-url", sorobanUrl: CUSTOM_SOROBAN },
+        'Invalid horizonUrl in .nextellar/config.json: "not-a-url" is not a valid URL.',
+      ],
+      [
+        "malformed sorobanUrl",
+        { horizonUrl: CUSTOM_HORIZON, sorobanUrl: "not-a-url" },
+        'Invalid sorobanUrl in .nextellar/config.json: "not-a-url" is not a valid URL.',
+      ],
+      [
+        "non-http(s) horizonUrl",
+        { horizonUrl: "ftp://horizon.example" },
+        'Invalid horizonUrl in .nextellar/config.json: "ftp://horizon.example" must use http or https.',
+      ],
+      [
+        "non-http(s) sorobanUrl",
+        { sorobanUrl: "file:///tmp/soroban" },
+        'Invalid sorobanUrl in .nextellar/config.json: "file:///tmp/soroban" must use http or https.',
+      ],
+    ])("rejects a %s before running any check", async (_name, config, msg) => {
+      await writeConfig(config);
+
+      await expect(runDoctor({ json: true })).rejects.toThrow(msg);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(commandRunner).not.toHaveBeenCalled();
+      expect(logSpy).not.toHaveBeenCalled();
+    });
+
+    it("names the flag, not the config, when the flag value is invalid", async () => {
+      await writeConfig({ horizonUrl: CUSTOM_HORIZON });
+
+      await expect(runDoctor({ horizonUrl: "not-a-url" })).rejects.toThrow(
+        'Invalid --horizon-url: "not-a-url" is not a valid URL.',
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("validates the config value for an endpoint the flags leave unset", async () => {
+      await writeConfig({
+        horizonUrl: CUSTOM_HORIZON,
+        sorobanUrl: "not-a-url",
+      });
+
+      await expect(
+        runDoctor({ horizonUrl: "https://horizon.flag.example" }),
+      ).rejects.toThrow("Invalid sorobanUrl in .nextellar/config.json");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("lets a valid flag override an invalid config value", async () => {
+      await writeConfig({
+        horizonUrl: "not-a-url",
+        sorobanUrl: CUSTOM_SOROBAN,
+      });
+
+      const code = await runDoctor({
+        json: true,
+        horizonUrl: "https://horizon.flag.example",
+      });
+
+      expect(code).toBe(0);
+      expect(fetchedUrls()).toEqual(
+        expect.arrayContaining([
+          "https://horizon.flag.example",
+          CUSTOM_SOROBAN,
+        ]),
+      );
+    });
+
+    it("accepts valid config URLs, trimming surrounding whitespace", async () => {
+      await writeConfig({
+        horizonUrl: ` ${CUSTOM_HORIZON} `,
+        sorobanUrl: "http://localhost:8000/rpc",
+      });
+
+      const code = await runDoctor({ json: true });
+
+      expect(code).toBe(0);
+      expect(fetchedUrls()).toEqual(
+        expect.arrayContaining([CUSTOM_HORIZON, "http://localhost:8000/rpc"]),
+      );
+    });
+  });
 });

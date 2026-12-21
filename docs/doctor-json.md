@@ -19,8 +19,11 @@ nextellar doctor --horizon-url https://horizon-testnet.stellar.org \
 Each endpoint is resolved independently in this order: its command-line flag,
 the matching `horizonUrl` or `sorobanUrl` value in
 `.nextellar/config.json`, then the corresponding Stellar testnet endpoint.
-Flag values must be valid `http://` or `https://` URLs; invalid values fail
-before any network checks run.
+Flag and config values must be valid `http://` or `https://` URLs. An invalid
+value fails before any checks run: the error on stderr names its source
+(for example `--horizon-url` or `horizonUrl in .nextellar/config.json`), no JSON
+is printed, and the command exits with code `1`. A config value overridden by
+its flag is not validated.
 
 ## Top-level fields
 
