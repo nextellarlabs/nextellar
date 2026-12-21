@@ -60,7 +60,7 @@
       "required": false,
       "ok": true,
       "detail": "stellar-cli 20.0.0",
-      "fix": "Install: cargo install stellar-cli"
+      "fix": "Install: cargo install --locked stellar-cli"
     },
     {
       "id": "wasm32",
@@ -89,7 +89,7 @@
       "name": "Horizon API",
       "required": true,
       "ok": true,
-      "detail": "https://horizon-testnet.stellar.org (200)",
+      "detail": "https://horizon-testnet.stellar.org (200, HEAD)",
       "fix": "Check network or use --horizon-url to override",
       "link": "https://horizon-testnet.stellar.org"
     },

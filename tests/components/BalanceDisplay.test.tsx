@@ -249,4 +249,61 @@ describe("BalanceDisplay", () => {
       screen.queryByText(/failed to load balances/i),
     ).not.toBeInTheDocument();
   });
+
+  it("displays available balance net of selling liabilities and reserves", () => {
+    mockWallet();
+    mockBalances({
+      reserveXlm: "2.0000000",
+      balances: [
+        {
+          asset_type: "native",
+          balance: "100.0000000",
+          buying_liabilities: "5.0000000",
+          selling_liabilities: "10.0000000",
+        },
+        {
+          asset_type: "credit_alphanum4",
+          asset_code: "USDC",
+          asset_issuer:
+            "GDEF1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF1234",
+          balance: "50.0000000",
+          selling_liabilities: "12.5000000",
+        },
+      ],
+    });
+
+    render(<BalanceDisplay />);
+
+    expect(screen.getByText(/available: 88\.00/i)).toBeInTheDocument();
+    expect(screen.getByText(/available: 37\.50/i)).toBeInTheDocument();
+    expect(screen.getByText(/buying liabilities: 5\.00/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/selling liabilities: 10\.00/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/selling liabilities: 12\.50/i),
+    ).toBeInTheDocument();
+  });
+
+  it("renders liquidity pool shares with pool assets rather than Unknown", () => {
+    mockWallet();
+    mockBalances({
+      balances: [
+        {
+          asset_type: "liquidity_pool_shares",
+          balance: "42.5000000",
+          liquidity_pool_id:
+            "dd7b1ab831c273310ddbec6f97870aa83c2fbd78ce22aded37ecbf4f7380fac7",
+          pool_assets: ["XLM", "USDC"],
+        },
+      ],
+    });
+
+    render(<BalanceDisplay />);
+
+    expect(screen.getByText("XLM / USDC Pool")).toBeInTheDocument();
+    expect(screen.getByText(/42\.50/)).toBeInTheDocument();
+    expect(screen.getByText(/dd7b\.\.\.fac7/)).toBeInTheDocument();
+    expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
+  });
 });

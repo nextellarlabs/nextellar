@@ -30,6 +30,8 @@ const HEALTHY: Record<string, { ok: boolean; out: string }> = {
   },
 };
 
+const YARN_FIX = { command: "npm", args: ["install", "-g", "yarn"] };
+
 function withRunner(
   overrides: Record<string, { ok: boolean; out: string }> = {},
 ): CommandRunner {
@@ -48,9 +50,20 @@ describe("doctor", () => {
     // see doctor.ts's checkHorizon/checkSoroban), but a real network call
     // must never happen during this test run regardless, so this stub
     // always resolves ok.
-    global.fetch = jest
-      .fn()
-      .mockResolvedValue({ ok: true, status: 200 }) as unknown as typeof fetch;
+    global.fetch = jest.fn().mockImplementation(async (_url, init) => {
+      if (init?.method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { status: "healthy" },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as unknown as typeof fetch;
     // checkDisk reads real free memory otherwise, which makes it depend on
     // whatever else is running on the test machine — default to a healthy
     // 4GB so exit-code tests aren't at the mercy of real memory pressure.
@@ -393,8 +406,8 @@ describe("doctor", () => {
 
       await runDoctor({ fix: true });
 
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(executor).toHaveBeenCalledWith("npm install -g yarn", {
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(executor).toHaveBeenCalledWith(YARN_FIX, {
         timeout: 120000,
       });
       const text = lines.join("\n");
@@ -417,6 +430,46 @@ describe("doctor", () => {
       failed: number;
     };
 
+    const origCwd = process.cwd();
+    let projectDir: string;
+
+    // The wallet adapter SDK fix is a project-local `npm install`, the one
+    // kind of fix --json mode runs.
+    beforeEach(async () => {
+      projectDir = await fs.mkdtemp(
+        path.join(os.tmpdir(), "nextellar-doctor-fix-"),
+      );
+      await fs.outputJson(path.join(projectDir, ".nextellar/config.json"), {
+        schemaVersion: 1,
+        nextellarVersion: "1.1.0",
+        template: "default",
+        createdAt: new Date().toISOString(),
+        wallets: ["ledger"],
+      });
+      process.chdir(projectDir);
+      setPackageResolverForTest(() => true);
+    });
+
+    afterEach(async () => {
+      process.chdir(origCwd);
+      setPackageResolverForTest(undefined);
+      await fs.remove(projectDir).catch(() => {});
+    });
+
+    const missingSdks = () => setPackageResolverForTest(() => false);
+    const SDK_COMMAND =
+      "npm install @ledgerhq/hw-transport-webusb @ledgerhq/hw-app-str";
+    const SDK_FIX = {
+      command: "npm",
+      args: [
+        "install",
+        "@ledgerhq/hw-transport-webusb",
+        "@ledgerhq/hw-app-str",
+      ],
+    };
+    const sdkCheck = (checks: Record<string, unknown>[]) =>
+      checks.find((c) => c.id === "wallet-adapter-sdks") as { ok: boolean };
+
     async function runJson(opts: { fix?: boolean } = {}) {
       const logs: string[] = [];
       console.log = jest.fn((line: string) => {
@@ -431,7 +484,8 @@ describe("doctor", () => {
       jest.fn(async () => ({ stdout: "ok", stderr: "" }));
 
     it("reports an empty fixes array when --fix is not set and runs nothing", async () => {
-      setCommandRunnerForTest(withRunner({ "yarn --version": missing }));
+      setCommandRunnerForTest(withRunner());
+      missingSdks();
       const executor = okExecutor();
       setFixExecutorForTest(executor as never);
 
@@ -453,37 +507,30 @@ describe("doctor", () => {
     });
 
     it("applies a safe fix, reports it, and re-runs checks (happy path)", async () => {
-      let yarnInstalled = false;
-      setCommandRunnerForTest(async (cmd: string) =>
-        cmd === "yarn --version"
-          ? yarnInstalled
-            ? { ok: true, out: "1.22.19" }
-            : missing
-          : withRunner()(cmd),
-      );
+      setCommandRunnerForTest(withRunner());
+      let installed = false;
+      setPackageResolverForTest(() => installed);
       const executor = jest.fn(async () => {
-        yarnInstalled = true;
-        return { stdout: "added 1 package", stderr: "" };
+        installed = true;
+        return { stdout: "added 2 packages", stderr: "" };
       });
       setFixExecutorForTest(executor as never);
 
       const { code, logs, parsed } = await runJson({ fix: true });
 
-      expect(executor).toHaveBeenCalledWith("npm install -g yarn", {
+      expect(executor).toHaveBeenCalledWith(SDK_FIX, {
         timeout: 120000,
       });
       expect(parsed.fixes).toEqual([
         {
-          id: "yarn",
-          command: "npm install -g yarn",
+          id: "wallet-adapter-sdks",
+          command: SDK_COMMAND,
           success: true,
           stderr: "",
         },
       ]);
       // Checks reflect the post-fix state, and stdout is one JSON document.
-      expect(
-        (parsed.checks.find((c) => c.id === "yarn") as { ok: boolean }).ok,
-      ).toBe(true);
+      expect(sdkCheck(parsed.checks).ok).toBe(true);
       expect(parsed.failed).toBe(0);
       expect(logs).toHaveLength(1);
       expect(confirm).not.toHaveBeenCalled();
@@ -491,15 +538,13 @@ describe("doctor", () => {
     });
 
     it("reports a failed fix with its stderr and leaves the check failing", async () => {
-      setCommandRunnerForTest(withRunner({ "yarn --version": missing }));
+      setCommandRunnerForTest(withRunner());
+      missingSdks();
       setFixExecutorForTest(
         jest.fn(async () => {
-          throw Object.assign(
-            new Error("Command failed: npm install -g yarn"),
-            {
-              stderr: "npm ERR! EACCES: permission denied\n",
-            },
-          );
+          throw Object.assign(new Error("Command failed: npm install"), {
+            stderr: "npm ERR! EACCES: permission denied\n",
+          });
         }) as never,
       );
 
@@ -507,21 +552,20 @@ describe("doctor", () => {
 
       expect(parsed.fixes).toEqual([
         {
-          id: "yarn",
-          command: "npm install -g yarn",
+          id: "wallet-adapter-sdks",
+          command: SDK_COMMAND,
           success: false,
           stderr: "npm ERR! EACCES: permission denied",
         },
       ]);
-      expect(
-        (parsed.checks.find((c) => c.id === "yarn") as { ok: boolean }).ok,
-      ).toBe(false);
+      expect(sdkCheck(parsed.checks).ok).toBe(false);
       // A failed optional fix must not change the exit code.
       expect(code).toBe(0);
     });
 
     it("falls back to the error message when the failure has no stderr", async () => {
-      setCommandRunnerForTest(withRunner({ "yarn --version": missing }));
+      setCommandRunnerForTest(withRunner());
+      missingSdks();
       setFixExecutorForTest(
         jest.fn(async () => {
           throw new Error("spawn ETIMEDOUT");
@@ -535,7 +579,8 @@ describe("doctor", () => {
     });
 
     it("truncates a long stderr to a bounded summary", async () => {
-      setCommandRunnerForTest(withRunner({ "yarn --version": missing }));
+      setCommandRunnerForTest(withRunner());
+      missingSdks();
       setFixExecutorForTest(
         jest.fn(async () => {
           throw Object.assign(new Error("failed"), {
@@ -550,38 +595,41 @@ describe("doctor", () => {
       expect(parsed.fixes[0].stderr.endsWith("…")).toBe(true);
     });
 
-    it("keeps going after one fix fails and reports each in order", async () => {
-      setCommandRunnerForTest(
-        withRunner({
-          "yarn --version": missing,
-          "pnpm --version": missing,
-        }),
-      );
-      setFixExecutorForTest(
-        jest.fn(async (cmd: string) => {
-          if (cmd.includes("yarn")) {
-            throw Object.assign(new Error("failed"), { stderr: "boom" });
-          }
-          return { stdout: "", stderr: "warn: deprecated" };
-        }) as never,
-      );
+    it("skips global installs, which would need a confirmation", async () => {
+      setCommandRunnerForTest(withRunner({ "yarn --version": missing }));
+      const executor = okExecutor();
+      setFixExecutorForTest(executor as never);
 
       const { parsed } = await runJson({ fix: true });
 
+      expect(executor).not.toHaveBeenCalled();
       expect(parsed.fixes).toEqual([
         {
           id: "yarn",
           command: "npm install -g yarn",
           success: false,
-          stderr: "boom",
-        },
-        {
-          id: "pnpm",
-          command: "npm install -g pnpm",
-          success: true,
-          stderr: "warn: deprecated",
+          stderr: expect.stringContaining("Skipped"),
         },
       ]);
+    });
+
+    it("reports skipped and applied fixes together, in order", async () => {
+      setCommandRunnerForTest(withRunner({ "yarn --version": missing }));
+      missingSdks();
+      setFixExecutorForTest(
+        jest.fn(async () => ({
+          stdout: "",
+          stderr: "warn: deprecated",
+        })) as never,
+      );
+
+      const { parsed } = await runJson({ fix: true });
+
+      expect(parsed.fixes.map((x) => [x.id, x.success])).toEqual([
+        ["yarn", false],
+        ["wallet-adapter-sdks", true],
+      ]);
+      expect(parsed.fixes[1].stderr).toBe("warn: deprecated");
     });
 
     it("never attempts fixes for required failures", async () => {

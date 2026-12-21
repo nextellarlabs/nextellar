@@ -19,8 +19,11 @@ nextellar doctor --horizon-url https://horizon-testnet.stellar.org \
 Each endpoint is resolved independently in this order: its command-line flag,
 the matching `horizonUrl` or `sorobanUrl` value in
 `.nextellar/config.json`, then the corresponding Stellar testnet endpoint.
-Flag values must be valid `http://` or `https://` URLs; invalid values fail
-before any network checks run.
+Flag and config values must be valid `http://` or `https://` URLs. An invalid
+value fails before any checks run: the error on stderr names its source
+(for example `--horizon-url` or `horizonUrl in .nextellar/config.json`), no JSON
+is printed, and the command exits with code `1`. A config value overridden by
+its flag is not validated.
 
 ## Top-level fields
 
@@ -64,7 +67,10 @@ before any network checks run.
 `--fix` (optional checks that have a fix command; required checks are never
 auto-fixed). Because `--json` is non-interactive and stdout must remain a
 single JSON document, it does **not** prompt: passing `--fix` is treated as
-consent. Fixes run sequentially; a failing fix does not stop the rest and is
+consent for fixes inside the project. Global installs (`npm install -g`,
+`cargo install`, `rustup target add`) change the machine, so they are never run
+in JSON mode: they are reported with `success: false` and a `stderr` that says
+they were skipped. Fixes run sequentially; a failing fix does not stop the rest and is
 reported with `success: false`. If at least one fix succeeded, all checks are
 re-run so `checks`, `passed`, `failed` and `requiredFailures` reflect the
 post-fix state. The exit code is still derived only from `requiredFailures`,
@@ -77,7 +83,7 @@ so a failed optional fix does not change it.
       "id": "yarn",
       "command": "npm install -g yarn",
       "success": false,
-      "stderr": "npm ERR! EACCES: permission denied"
+      "stderr": "Skipped: global installs need confirmation. Run the command yourself, or use --fix without --json."
     }
   ]
 }

@@ -1,6 +1,8 @@
 'use client';
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
-import { Horizon, TransactionBuilder, Operation, Networks, Asset, Memo, BASE_FEE } from '@stellar/stellar-sdk';
+import { Horizon, TransactionBuilder, Operation, Networks, Asset, Memo } from '@stellar/stellar-sdk';
+import { resolveBaseFee } from '../lib/horizon-fees';
+import { submitTransactionWithTimeoutRecovery } from '../lib/horizon-submit';
 import { WalletNetwork } from '@creit.tech/stellar-wallets-kit';
 import { kit } from '../lib/stellar-wallet-kit';
 import { storage } from '../lib/storage.js';
@@ -181,8 +183,13 @@ export function WalletProvider({
             const asset = opts.asset === 'XLM' || !opts.asset
                 ? Asset.native()
                 : new Asset(opts.asset.code, opts.asset.issuer);
+            const fee = await resolveBaseFee(serverRef.current, {
+                fee: opts.fee,
+                percentile: opts.feePercentile,
+                maxFeeStroops: opts.maxFeeStroops,
+            });
             const txBuilder = new TransactionBuilder(account, {
-                fee: BASE_FEE,
+                fee,
                 networkPassphrase: activeNetworkPassphrase,
             }).addOperation(Operation.payment({
                 destination: opts.to,
@@ -215,7 +222,7 @@ export function WalletProvider({
                 });
             }
             const signedTransaction = TransactionBuilder.fromXDR(signedTxXdr, activeNetworkPassphrase);
-            const result = await serverRef.current.submitTransaction(signedTransaction);
+            const result = await submitTransactionWithTimeoutRecovery(serverRef.current, signedTransaction, opts.timeoutRecovery);
             await refreshBalances();
             return result;
         }

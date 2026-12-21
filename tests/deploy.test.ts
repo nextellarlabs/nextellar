@@ -3,8 +3,14 @@ import fs from "fs-extra";
 import os from "os";
 import path from "path";
 import { list, extract } from "tar";
+import { Keypair } from "@stellar/stellar-base";
 
-import { runDeploy } from "../src/lib/deploy";
+import {
+  isEnvFile,
+  isExcludedFromBundle,
+  runDeploy,
+  scanForStellarSecrets,
+} from "../src/lib/deploy";
 
 jest.setTimeout(30000);
 
@@ -431,5 +437,269 @@ describe("runDeploy validation & state (#641)", () => {
       path.join(dir, ".nextellar", "deploy", "latest-bundle.json"),
     );
     expect(state.hasContracts).toBe(false);
+  });
+});
+
+// #1363 — exclude .env / .env.* (except .env.example) by default, allow opt-in
+// via includeEnv with a prominent warning, and abort bundling when any included
+// text file contains a valid Stellar Ed25519 secret seed.
+describe("deploy env exclusions and secret scanning (#1363)", () => {
+  const tmpDirs: string[] = [];
+  let logSpy: ReturnType<typeof jest.spyOn> | undefined;
+
+  // Generate secret seeds dynamically so static secret scanners never flag this file.
+  const makeSecretSeed = () => Keypair.random().secret();
+
+  const makeProject = async (): Promise<string> => {
+    const dir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "nextellar-deploy-secrets-"),
+    );
+    tmpDirs.push(dir);
+
+    await fs.writeJson(path.join(dir, "package.json"), {
+      name: "secrets-fixture",
+      dependencies: { next: "^14.0.0" },
+    });
+    await fs.outputFile(path.join(dir, ".next/BUILD_ID"), "abc123");
+    await fs.outputFile(
+      path.join(dir, "src/environment.ts"),
+      "export const env = 'production';\n",
+    );
+    await fs.outputFile(
+      path.join(dir, ".env.example"),
+      "NEXT_PUBLIC_HORIZON_URL=https://horizon-testnet.stellar.org\n",
+    );
+    await fs.outputFile(
+      path.join(dir, "apps/web/.env.example"),
+      "NEXT_PUBLIC_NETWORK=TESTNET\n",
+    );
+    await fs.outputFile(path.join(dir, ".env"), "API_KEY=from-env\n");
+    await fs.outputFile(
+      path.join(dir, ".env.local"),
+      "LOCAL_SECRET=local-only\n",
+    );
+    await fs.outputFile(
+      path.join(dir, ".env.production"),
+      "PROD_SECRET=prod-only\n",
+    );
+    await fs.outputFile(
+      path.join(dir, ".env.development.local"),
+      "DEV_LOCAL=dev-only\n",
+    );
+    await fs.outputFile(
+      path.join(dir, "apps/web/.env.local"),
+      "NESTED_SECRET=nested-only\n",
+    );
+
+    return dir;
+  };
+
+  const listEntries = async (bundlePath: string): Promise<string[]> => {
+    const entries: string[] = [];
+    await list({
+      file: bundlePath,
+      onentry: (e) =>
+        entries.push(
+          e.path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, ""),
+        ),
+    });
+    return entries.filter(Boolean);
+  };
+
+  const output = () =>
+    (logSpy?.mock.calls ?? []).map((args) => args.join(" ")).join("\n");
+
+  beforeEach(() => {
+    logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    logSpy?.mockRestore();
+  });
+
+  afterAll(async () => {
+    await Promise.all(tmpDirs.map((d) => fs.remove(d).catch(() => {})));
+  });
+
+  it("excludes .env and .env.* (root and nested) while keeping .env.example and unrelated files", async () => {
+    const dir = await makeProject();
+    await runDeploy({ cwd: dir });
+    const state = await fs.readJson(
+      path.join(dir, ".nextellar", "deploy", "latest-bundle.json"),
+    );
+    const entries = await listEntries(state.bundlePath);
+
+    expect(entries).not.toContain(".env");
+    expect(entries).not.toContain(".env.local");
+    expect(entries).not.toContain(".env.production");
+    expect(entries).not.toContain(".env.development.local");
+    expect(entries).not.toContain("apps/web/.env.local");
+
+    expect(entries).toContain(".env.example");
+    expect(entries).toContain("apps/web/.env.example");
+    expect(entries).toContain("src/environment.ts");
+  });
+
+  it("never reports progress for excluded env files", async () => {
+    const dir = await makeProject();
+    const seen: string[] = [];
+    await runDeploy({
+      cwd: dir,
+      onProgress: (p) => seen.push(p.lastEntry),
+    });
+
+    expect(seen).toContain(".env.example");
+    expect(seen).not.toContain(".env");
+    expect(seen).not.toContain(".env.local");
+    expect(seen).not.toContain("apps/web/.env.local");
+  });
+
+  it("lists env exclusions in --dry-run output", async () => {
+    const dir = await makeProject();
+    await runDeploy({ cwd: dir, dryRun: true });
+    expect(output()).toContain(".env, .env.* (except .env.example)");
+  });
+
+  it("allows a Stellar secret seed inside an excluded .env.local by default", async () => {
+    const dir = await makeProject();
+    await fs.outputFile(
+      path.join(dir, ".env.local"),
+      `STELLAR_SECRET=${makeSecretSeed()}\n`,
+    );
+
+    await expect(runDeploy({ cwd: dir })).resolves.toBeUndefined();
+    const state = await fs.readJson(
+      path.join(dir, ".nextellar", "deploy", "latest-bundle.json"),
+    );
+    expect(await listEntries(state.bundlePath)).not.toContain(".env.local");
+  });
+
+  it("includes env files and prints a prominent warning when includeEnv is true", async () => {
+    const dir = await makeProject();
+    await runDeploy({ cwd: dir, includeEnv: true });
+
+    const out = output();
+    expect(out).toContain("WARNING: --include-env is enabled");
+    expect(out).toContain("sensitive credentials");
+
+    const state = await fs.readJson(
+      path.join(dir, ".nextellar", "deploy", "latest-bundle.json"),
+    );
+    const entries = await listEntries(state.bundlePath);
+    expect(entries).toContain(".env");
+    expect(entries).toContain(".env.local");
+    expect(entries).toContain(".env.production");
+    expect(entries).toContain("apps/web/.env.local");
+  });
+
+  it("still warns and omits env exclusions in --dry-run when includeEnv is true", async () => {
+    const dir = await makeProject();
+    await runDeploy({ cwd: dir, dryRun: true, includeEnv: true });
+
+    const out = output();
+    expect(out).toContain("WARNING: --include-env is enabled");
+    expect(out).not.toContain("(except .env.example)");
+  });
+
+  it("aborts bundling when an included env file with includeEnv contains a Stellar secret seed", async () => {
+    const dir = await makeProject();
+    const secret = makeSecretSeed();
+    await fs.outputFile(
+      path.join(dir, ".env.local"),
+      `FOO=bar\nSTELLAR_SECRET=${secret}\n`,
+    );
+
+    let err: Error | undefined;
+    try {
+      await runDeploy({ cwd: dir, includeEnv: true });
+    } catch (caught) {
+      err = caught as Error;
+    }
+
+    expect(err).toBeDefined();
+    expect(err!.message).toContain(".env.local:2");
+    expect(err!.message).not.toContain(secret);
+    expect(await fs.pathExists(path.join(dir, ".nextellar", "deploy"))).toBe(
+      false,
+    );
+  });
+
+  it("aborts bundling when an included source file contains a Stellar secret seed without printing the secret", async () => {
+    const dir = await makeProject();
+    const secret = makeSecretSeed();
+    await fs.outputFile(
+      path.join(dir, "src/config.ts"),
+      `export const x = 1;\nexport const y = 2;\nexport const secret = "${secret}";\n`,
+    );
+
+    let err: Error | undefined;
+    try {
+      await runDeploy({ cwd: dir });
+    } catch (caught) {
+      err = caught as Error;
+    }
+
+    expect(err).toBeDefined();
+    expect(err!.message).toMatch(/found 1 Stellar secret seed/);
+    expect(err!.message).toContain("src/config.ts:3");
+    // Never leak the seed itself in the error message or console output.
+    expect(err!.message).not.toContain(secret);
+    expect(output()).not.toContain(secret);
+    expect(await fs.pathExists(path.join(dir, ".nextellar", "deploy"))).toBe(
+      false,
+    );
+  });
+
+  it("also fails in --dry-run mode when an included file contains a Stellar secret seed", async () => {
+    const dir = await makeProject();
+    const secret = makeSecretSeed();
+    await fs.outputFile(
+      path.join(dir, ".env.example"),
+      `STELLAR_SECRET=${secret}\n`,
+    );
+
+    await expect(runDeploy({ cwd: dir, dryRun: true })).rejects.toThrow(
+      /\.env\.example:1/,
+    );
+  });
+
+  it("ignores invalid S-prefixed 56-char strings and binary files", async () => {
+    const dir = await makeProject();
+    const invalidSeed = `S${"A".repeat(55)}`;
+    const realSeed = makeSecretSeed();
+    await fs.outputFile(
+      path.join(dir, "src/not-a-secret.ts"),
+      `export const fake = "${invalidSeed}";\n`,
+    );
+    // Binary payload with NUL byte followed by a real seed string should be skipped.
+    await fs.outputFile(
+      path.join(dir, "contracts/fake.wasm"),
+      Buffer.concat([
+        Buffer.from([0x00, 0x61, 0x73, 0x6d]),
+        Buffer.from(realSeed),
+      ]),
+    );
+
+    await expect(scanForStellarSecrets(dir)).resolves.toEqual([]);
+    await expect(runDeploy({ cwd: dir })).resolves.toBeUndefined();
+  });
+
+  it("matches env files accurately across helper edge cases", () => {
+    expect(isEnvFile(".env")).toBe(true);
+    expect(isEnvFile(".env.local")).toBe(true);
+    expect(isEnvFile(".env.production")).toBe(true);
+    expect(isEnvFile("apps/web/.env.staging")).toBe(true);
+    expect(isEnvFile(".ENV.LOCAL")).toBe(true);
+    expect(isEnvFile(".env.example")).toBe(false);
+    expect(isEnvFile("apps/web/.env.example")).toBe(false);
+    expect(isEnvFile("src/environment.ts")).toBe(false);
+
+    expect(isExcludedFromBundle(".env.local", false)).toBe(true);
+    expect(isExcludedFromBundle(".env.local", true)).toBe(false);
+    expect(isExcludedFromBundle(".env.example", false)).toBe(false);
+    expect(isExcludedFromBundle("node_modules/pkg/index.js", true)).toBe(true);
+    expect(isExcludedFromBundle(".git/config", true)).toBe(true);
+    expect(isExcludedFromBundle(".next/cache/data", true)).toBe(true);
+    expect(isExcludedFromBundle(".nextellar/deploy/a.tar.gz", true)).toBe(true);
   });
 });
