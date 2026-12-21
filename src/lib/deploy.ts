@@ -2,6 +2,7 @@ import path from "path";
 import fs from "fs-extra";
 import { create } from "tar";
 import pc from "picocolors";
+import { createHash } from "crypto";
 import { StrKey } from "@stellar/stellar-base";
 
 /** Progress update reported while the deployment bundle is being written. */
@@ -30,6 +31,8 @@ export interface DeployOptions {
   dryRun?: boolean;
   token?: string;
   sizeThreshold?: number;
+  failOnSize?: boolean;
+  keepBundles?: number;
   /**
    * Opt-in override to include `.env` and `.env.*` files in the bundle.
    * Disabled by default to avoid leaking credentials; secret scanning still runs.
@@ -56,6 +59,33 @@ interface DeployContext {
 
 const DEPLOY_STATE_DIR = path.join(".nextellar", "deploy");
 const DEPLOY_STATE_FILE = "latest-bundle.json";
+const DEFAULT_KEEP_BUNDLES = 3;
+
+const SIZE_SUFFIX: Record<string, number> = {
+  b: 1,
+  kb: 1024,
+  mb: 1024 ** 2,
+  gb: 1024 ** 3,
+};
+
+/** Parse `--size-threshold` values such as `52428800` or `50MB`. */
+export function parseSizeThreshold(raw: string): number {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(\d+)\s*(b|kb|mb|gb)?$/i);
+  if (!match) {
+    throw new Error(
+      `Invalid --size-threshold "${raw}". Use a positive integer byte count or a suffix such as 50MB.`,
+    );
+  }
+  const amount = Number(match[1]);
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error(
+      `Invalid --size-threshold "${raw}". Threshold must be a positive integer.`,
+    );
+  }
+  const suffix = (match[2] || "b").toLowerCase();
+  return amount * SIZE_SUFFIX[suffix];
+}
 
 export async function runDeploy(options: DeployOptions = {}): Promise<void> {
   const projectRoot = options.cwd || process.cwd();
@@ -112,12 +142,18 @@ export async function runDeploy(options: DeployOptions = {}): Promise<void> {
   );
   const bundleStats = await fs.stat(bundlePath);
 
+  const fileCount = (await scanBundleContents(projectRoot)).totalFiles;
+  const sha256 = await hashFile(bundlePath);
+
   await writeBundleState(
     projectRoot,
     bundlePath,
     bundleStats.size,
     context.hasContracts,
+    sha256,
+    fileCount,
   );
+  await pruneOldBundles(projectRoot, options.keepBundles ?? DEFAULT_KEEP_BUNDLES);
 
   console.log(`\n${pc.green("✔ Deployment bundle created")}`);
   console.log(`  Path: ${pc.cyan(bundlePath)}`);
@@ -134,9 +170,11 @@ export async function runDeploy(options: DeployOptions = {}): Promise<void> {
   console.log(`  Threshold: ${pc.dim(formatBytes(sizeThreshold))}`);
 
   if (bundleStats.size > sizeThreshold) {
-    console.log(
-      `\n${pc.yellow("⚠ Warning:")} Bundle size (${formatBytes(bundleStats.size)}) exceeds threshold (${formatBytes(sizeThreshold)})`,
-    );
+    const message = `Bundle size (${formatBytes(bundleStats.size)}) exceeds threshold (${formatBytes(sizeThreshold)})`;
+    if (options.failOnSize) {
+      throw new Error(message);
+    }
+    console.log(`\n${pc.yellow("⚠ Warning:")} ${message}`);
     console.log(
       `  Consider optimizing your build or increasing the threshold with --size-threshold`,
     );
@@ -407,11 +445,43 @@ async function createBundle(
   );
 }
 
+async function hashFile(filePath: string): Promise<string> {
+  const hash = createHash("sha256");
+  hash.update(await fs.readFile(filePath));
+  return hash.digest("hex");
+}
+
+async function pruneOldBundles(
+  projectRoot: string,
+  keep: number,
+): Promise<void> {
+  const stateDir = path.join(projectRoot, DEPLOY_STATE_DIR);
+  if (!(await fs.pathExists(stateDir))) return;
+  const entries = await fs.readdir(stateDir);
+  const tarballs = (
+    await Promise.all(
+      entries
+        .filter((name) => name.endsWith(".tar.gz"))
+        .map(async (name) => {
+          const full = path.join(stateDir, name);
+          const stats = await fs.stat(full);
+          return { full, mtime: stats.mtimeMs };
+        }),
+    )
+  ).sort((a, b) => b.mtime - a.mtime);
+
+  for (const stale of tarballs.slice(Math.max(keep, 1))) {
+    await fs.remove(stale.full);
+  }
+}
+
 async function writeBundleState(
   projectRoot: string,
   bundlePath: string,
   bundleSizeBytes: number,
   hasContracts: boolean,
+  sha256: string,
+  fileCount: number,
 ): Promise<void> {
   const stateDir = path.join(projectRoot, DEPLOY_STATE_DIR);
   const statePath = path.join(stateDir, DEPLOY_STATE_FILE);
@@ -424,6 +494,8 @@ async function writeBundleState(
       bundleSizeBytes,
       hasContracts,
       createdAt: new Date().toISOString(),
+      sha256,
+      fileCount,
     },
     { spaces: 2 },
   );

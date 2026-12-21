@@ -8,7 +8,7 @@ import gradient from "gradient-string";
 import ora from "ora";
 import { scaffold } from "../src/lib/scaffold.js";
 import { upgrade } from "../src/lib/upgrade.js";
-import { runDeploy, type BundleProgress } from "../src/lib/deploy.js";
+import { parseSizeThreshold, runDeploy, type BundleProgress } from "../src/lib/deploy.js";
 import { runClean } from "../src/lib/clean.js";
 import { runConfig, type ConfigAction } from "../src/lib/config-cmd.js";
 import {
@@ -80,19 +80,17 @@ program
     "Soroban RPC endpoint to check (default: from .nextellar/config.json or testnet)",
   )
   .action(
-    async (cmdOpts: {
-      json?: boolean;
-      fix?: boolean;
-      horizonUrl?: string;
-      sorobanUrl?: string;
-    }) => {
+    async (cmdOpts: { json?: boolean; fix?: boolean }, command: Command) => {
+      // The root program also defines --horizon-url/--soroban-url (scaffolding),
+      // which shadow the subcommand's own flags. Read the merged values.
+      const merged = command.optsWithGlobals();
       try {
         const { runDoctor } = await import("../src/lib/doctor.js");
         const exitCode = await runDoctor({
           json: !!cmdOpts.json,
           fix: !!cmdOpts.fix,
-          horizonUrl: cmdOpts.horizonUrl,
-          sorobanUrl: cmdOpts.sorobanUrl,
+          horizonUrl: merged.horizonUrl,
+          sorobanUrl: merged.sorobanUrl,
         });
         await exitWithTelemetry(exitCode);
       } catch (err: any) {
@@ -169,8 +167,10 @@ program
 
 // Add subcommand: nextellar add <feature> | nextellar add --list
 program
-  .command("add [feature]")
-  .description("Add a Stellar feature to an existing Next.js project")
+  .command("add [feature] [name]")
+  .description(
+    "Add a Stellar feature to an existing Next.js project (or `add wallet-adapter <name>` for a custom wallet adapter)",
+  )
   .option("--list", "show all available features")
   .option("--force", "overwrite existing files")
   .option("--skip-install", "skip installing npm dependencies")
@@ -184,6 +184,7 @@ program
   .action(
     async (
       feature: string | undefined,
+      name: string | undefined,
       cmdOpts: {
         list?: boolean;
         force?: boolean;
@@ -226,6 +227,28 @@ program
               " to see options.",
           );
           return await exitWithTelemetry(1);
+        }
+        if (feature.trim().toLowerCase() === "wallet-adapter") {
+          if (!name || name.trim() === "") {
+            printError(
+              "Please specify a name: " +
+                pc.cyan("nextellar add wallet-adapter <name>"),
+            );
+            return await exitWithTelemetry(1);
+          }
+          const { runAddWalletAdapter } =
+            await import("../src/lib/add-wallet-adapter.js");
+          const adapterResult = await runAddWalletAdapter(name, {
+            force: cmdOpts.force,
+            dryRun: cmdOpts.dryRun,
+          });
+          if (!adapterResult.success) {
+            printError(
+              adapterResult.message ?? "Failed to add wallet adapter.",
+            );
+            await exitWithTelemetry(1);
+          }
+          return;
         }
         const result = await runAdd(feature, {
           force: cmdOpts.force,
@@ -393,8 +416,12 @@ program
   )
   .option(
     "--size-threshold <bytes>",
-    "bundle size threshold in bytes (default: 50MB)",
+    "bundle size threshold in bytes or with a suffix such as 50MB (default: 50MB)",
     "52428800",
+  )
+  .option(
+    "--fail-on-size",
+    "exit non-zero when the bundle exceeds --size-threshold",
   )
   .option(
     "--include-env",
@@ -406,6 +433,7 @@ program
     async (cmdOpts: {
       dryRun?: boolean;
       sizeThreshold?: string;
+      failOnSize?: boolean;
       includeEnv?: boolean;
       verbose?: boolean;
       debug?: boolean;
@@ -432,12 +460,13 @@ program
 
       try {
         const sizeThreshold = cmdOpts.sizeThreshold
-          ? parseInt(cmdOpts.sizeThreshold, 10)
+          ? parseSizeThreshold(cmdOpts.sizeThreshold)
           : undefined;
         await runDeploy({
           cwd: process.cwd(),
           dryRun: !!cmdOpts.dryRun,
           sizeThreshold,
+          failOnSize: !!cmdOpts.failOnSize,
           includeEnv: !!cmdOpts.includeEnv,
           onProgress: spinner
             ? (progress: BundleProgress) => {
@@ -466,9 +495,10 @@ program
 program
   .command("clean")
   .description("Remove .nextellar/build artifacts")
-  .action(async () => {
+  .option("--deploy", "also remove .nextellar/deploy bundles")
+  .action(async (cmdOpts: { deploy?: boolean }) => {
     try {
-      await runClean({ cwd: process.cwd() });
+      await runClean({ cwd: process.cwd(), deploy: !!cmdOpts.deploy });
     } catch (err: any) {
       console.error(`\n❌ Error: ${err?.message || err}`);
       logVerboseError(err);
