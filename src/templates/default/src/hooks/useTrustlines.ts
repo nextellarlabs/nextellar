@@ -12,6 +12,7 @@ import {
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
 import { classifyHorizonError, toThrowableHorizonError } from '../lib/horizon-errors';
+import { decodeResultCodes } from '../lib/stellarResultCodes';
 import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
 import {
   submitTransactionWithTimeoutRecovery,
@@ -484,10 +485,8 @@ export function useTrustlines(
         fallbackMessage: 'Change trust transaction failed'
       });
 
-      // Keep this hook's established wording for result-code failures.
-      const codes = horizonError.resultCodes;
-      const errorMessage = codes
-        ? `Transaction failed - ${codes.transaction || codes.operations?.join(', ') || 'Unknown error'}`
+      const errorMessage = horizonError.resultCodes
+        ? decodeResultCodes(horizonError.resultCodes).reason
         : horizonError.userMessage;
 
       return {

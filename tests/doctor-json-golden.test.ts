@@ -72,9 +72,20 @@ describe("doctor --json golden output (schema v2)", () => {
   let actual: unknown;
 
   beforeAll(async () => {
-    global.fetch = jest
-      .fn()
-      .mockResolvedValue({ ok: true, status: 200 }) as unknown as typeof fetch;
+    global.fetch = jest.fn().mockImplementation(async (_url, init) => {
+      if (init?.method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { status: "healthy" },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as unknown as typeof fetch;
     // Fixed at exactly 4,000,000,000 bytes so the rendered "MB free" detail
     // string is a stable, checked-in value (3815 MB) rather than depending
     // on whatever RAM happens to be free on the machine running the test.

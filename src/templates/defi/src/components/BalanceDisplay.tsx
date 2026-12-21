@@ -21,10 +21,40 @@ function formatAmount(raw: string): string {
 
 function assetLabel(balance: Balance): string {
   if (balance.asset_type === 'native') return 'XLM';
+  if (balance.asset_type === 'liquidity_pool_shares') {
+    if (balance.pool_assets && balance.pool_assets.length > 0) {
+      return `${balance.pool_assets.join(' / ')} Pool`;
+    }
+    if (balance.liquidity_pool_id) {
+      return `Pool (${balance.liquidity_pool_id.slice(0, 4)}...${balance.liquidity_pool_id.slice(-4)})`;
+    }
+    return 'Liquidity Pool';
+  }
   return balance.asset_code ?? 'Unknown';
 }
 
-function BalanceRow({ balance }: { balance: Balance }) {
+function hasPositiveAmount(raw?: string): boolean {
+  if (!raw) return false;
+  const val = Number(raw);
+  return Number.isFinite(val) && val > 0;
+}
+
+function computeAvailableText(balance: Balance, reserveXlm?: string): string | null {
+  const hasSelling = hasPositiveAmount(balance.selling_liabilities);
+  const hasReserve = balance.asset_type === 'native' && reserveXlm !== undefined;
+  if (!hasSelling && !hasReserve) return null;
+
+  const total = Number(balance.balance);
+  const selling = Number(balance.selling_liabilities ?? '0');
+  const reserve = hasReserve ? Number(reserveXlm) : 0;
+  if (!Number.isFinite(total) || !Number.isFinite(selling) || !Number.isFinite(reserve)) return null;
+  return `Available: ${formatAmount(Math.max(0, total - selling - reserve).toFixed(7))}`;
+}
+
+function BalanceRow({ balance, reserveXlm }: { balance: Balance; reserveXlm?: string }) {
+  const availableText = computeAvailableText(balance, reserveXlm);
+  const showBuying = hasPositiveAmount(balance.buying_liabilities);
+  const showSelling = hasPositiveAmount(balance.selling_liabilities);
   return (
     <div className="flex items-center justify-between gap-4 p-4">
       <div className="min-w-0">
@@ -34,11 +64,29 @@ function BalanceRow({ balance }: { balance: Balance }) {
             {balance.asset_issuer.slice(0, 4)}...{balance.asset_issuer.slice(-4)}
           </p>
         )}
+        {!balance.asset_issuer && balance.liquidity_pool_id && (
+          <p className="text-xs text-gray-600 dark:text-gray-300 font-mono truncate mt-0.5">
+            {balance.liquidity_pool_id.slice(0, 4)}...{balance.liquidity_pool_id.slice(-4)}
+          </p>
+        )}
       </div>
       <div className="flex-shrink-0 text-right">
         <p className="font-medium text-sm tabular-nums text-gray-900 dark:text-gray-100">
           {formatAmount(balance.balance)}
         </p>
+        {availableText && (
+          <p className="text-xs text-gray-600 dark:text-gray-300 tabular-nums">{availableText}</p>
+        )}
+        {showBuying && (
+          <p className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+            {`Buying liabilities: ${formatAmount(balance.buying_liabilities!)}`}
+          </p>
+        )}
+        {showSelling && (
+          <p className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+            {`Selling liabilities: ${formatAmount(balance.selling_liabilities!)}`}
+          </p>
+        )}
         {balance.limit && (
           <p className="text-xs text-gray-600 dark:text-gray-300 tabular-nums">
             Limit: {formatAmount(balance.limit)}
@@ -74,7 +122,7 @@ function BalanceRowSkeleton() {
  */
 export default function BalanceDisplay({ pollIntervalMs, horizonUrl }: BalanceDisplayProps) {
   const { connected, publicKey } = useWallet();
-  const { balances, loading, error, refresh } = useStellarBalances(
+  const { balances, reserveXlm, loading, error, refresh } = useStellarBalances(
     connected ? publicKey : null,
     { pollIntervalMs, horizonUrl },
   );
@@ -135,7 +183,7 @@ export default function BalanceDisplay({ pollIntervalMs, horizonUrl }: BalanceDi
   return (
     <div className={`${containerClass} divide-y divide-gray-100 dark:divide-gray-800`}>
       {balances.map((balance, i) => (
-        <BalanceRow key={`${balance.asset_type}-${balance.asset_code ?? 'native'}-${i}`} balance={balance} />
+        <BalanceRow key={`${balance.asset_type}-${balance.liquidity_pool_id ?? balance.asset_code ?? 'native'}-${i}`} balance={balance} reserveXlm={reserveXlm} />
       ))}
     </div>
   );
