@@ -128,6 +128,7 @@ Pull requests that change files under `src/templates/` must add an entry under
   `sendTransactionWithRetry`, tolerate transient network errors up to a
   configurable limit in `pollTransactionStatus`, and accept `timeout`/`timeoutMs`
   and `AbortSignal` options. (#1393)
+- `stellar-wallet-kit.ts` in the `default` template now passes `networkPassphrase` in `signTransaction` and `signAuthEntry`, re-points the kit on network change, and returns a safe SSR stub that throws a descriptive error if invoked when `window` is undefined. (#1411)
 - `default` template `package.json` had a missing comma and a duplicate
   `lucide-react` entry, so scaffolded apps could not install and Jest could not
   resolve any file under the template.

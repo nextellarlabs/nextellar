@@ -769,10 +769,14 @@ export function WalletProvider({
         signedTxXdr = transaction.toXDR();
       } else {
         // Sign with wallet
-        const { signTransaction } = await loadWalletKit();
+        const { signTransaction, WalletNetwork } = await loadWalletKit();
+        const walletNetwork =
+          activeNetworkKey === 'mainnet' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET;
         signedTxXdr = await signTransaction({
           unsignedTransaction: transaction.toXDR(),
           address: publicKey,
+          network: walletNetwork,
+          networkPassphrase: activeNetworkPassphrase,
         });
       }
 
@@ -816,7 +820,7 @@ export function WalletProvider({
       console.error('Payment failed:', error);
       throw error;
     }
-  }, [publicKey, connected, activeNetworkPassphrase, refreshBalances]);
+  }, [publicKey, connected, activeNetworkKey, activeNetworkPassphrase, refreshBalances]);
 
   // Auto-reconnect wallet on mount if previously connected
   useEffect(() => {
