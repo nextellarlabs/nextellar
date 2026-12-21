@@ -496,6 +496,21 @@ export async function scaffold(
       await fs.writeFile(filePath, newContent, "utf8");
     };
 
+    // The source templates share one policy. Generated apps must be standalone.
+    const nextConfig = path.join(
+      targetDir,
+      useTs ? "next.config.ts" : "next.config.js",
+    );
+    if (await fs.pathExists(nextConfig)) {
+      await fs.copy(
+        path.join(templateRoot, "security-headers.cjs"),
+        path.join(targetDir, "security-headers.cjs"),
+      );
+      await replaceInFile(nextConfig, {
+        "../security-headers.cjs": "./security-headers.cjs",
+      });
+    }
+
     const config = {
       "{{APP_NAME}}": packageName,
       "{{HORIZON_URL}}": horizonUrl || "https://horizon-testnet.stellar.org",
