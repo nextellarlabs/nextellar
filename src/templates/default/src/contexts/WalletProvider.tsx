@@ -27,7 +27,17 @@ import {
 // (Freighter, Albedo, Lobstr, xBull, Hana). None of that is needed for the
 // initial render, so it's loaded lazily and only when a wallet action is
 // actually invoked (connect, disconnect, or the mount-time auto-reconnect).
-const loadWalletKit = () => import('../lib/stellar-wallet-kit');
+// Once loaded, cache the module so subsequent `connect()` calls can invoke
+// `openModal()` synchronously within the click handler's user gesture (#1416).
+type WalletKitModule = typeof import('../lib/stellar-wallet-kit');
+let cachedWalletKitModule: WalletKitModule | null = null;
+
+const loadWalletKit = async (): Promise<WalletKitModule> => {
+  if (!cachedWalletKitModule) {
+    cachedWalletKitModule = await import('../lib/stellar-wallet-kit');
+  }
+  return cachedWalletKitModule;
+};
 
 const Server = Horizon.Server;
 
@@ -435,96 +445,118 @@ export function WalletProvider({
   /**
    * Connect to a Stellar wallet using the modal interface.
    *
-   * Retries back off exponentially (#1070): if the previous attempt(s)
-   * failed — extension not installed, user rejected, RPC unreachable, etc.
-   * — this call first waits `connectBackoffDelayMs(failureCount)` before
-   * opening the modal again, so a user (or integrator code) hammering
-   * "Connect" after a failure doesn't hit the wallet/network on every
-   * click. A successful connection resets the counter, so the next fresh
-   * attempt is always eager.
+   * Opens the wallet selection modal immediately (without waiting on any
+   * retry backoff delay first) so the browser's transient user activation
+   * from the click gesture is preserved (#1416). Retries back off
+   * exponentially (#1070) on the connection attempt itself (`setWallet` /
+   * `getAddress`) once a wallet is selected — or when `connect(walletId)` is
+   * called directly: if previous attempt(s) failed — extension not installed,
+   * user rejected, RPC unreachable, etc. — the connection attempt waits
+   * `connectBackoffDelayMs(failureCount)` before invoking the wallet adapter.
+   * Errors thrown inside `onWalletSelected` are caught and counted toward
+   * backoff rather than escaping the kit's DOM event listener. A successful
+   * connection (or explicit `disconnect()`) resets the counter, so a fresh
+   * session is always eager.
    */
   const connect = useCallback(async (walletId?: string) => {
-    const backoffDelay = connectBackoffDelayMs(connectFailureCountRef.current);
-    if (backoffDelay > 0) {
-      await sleep(backoffDelay);
-    }
-
     try {
-      // Get fresh kit instance (handles dynamic options)
-      const { kit, WalletNetwork } = await loadWalletKit();
+      // Get fresh kit instance (handles dynamic options).
+      // When the kit module is already cached, avoid yielding before
+      // openModal() so the modal opens synchronously in the user's click
+      // handler (#1416).
+      const { kit, WalletNetwork } = cachedWalletKitModule ?? (await loadWalletKit());
       const walletNetwork = activeNetworkKey === 'mainnet' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET;
       const currentKit = kit(walletNetwork);
 
+      const attemptConnect = async (option: ISupportedWallet) => {
+        const backoffDelay = connectBackoffDelayMs(connectFailureCountRef.current);
+        if (backoffDelay > 0) {
+          await sleep(backoffDelay);
+        }
+
+        currentKit.setWallet(option.id);
+
+        const { address } = await currentKit.getAddress();
+        const { name } = option;
+
+        // Reached a real address — the connection succeeded. Reset the
+        // backoff counter so the next connect() (e.g. after a future
+        // disconnect) starts eager again.
+        connectFailureCountRef.current = 0;
+
+        // Not every wallet can answer getNetwork() (some, notably
+        // hardware wallets, throw or omit it) — a failure here must not
+        // fail the whole connection, it just means the mismatch banner
+        // has nothing to compare and stays hidden.
+        try {
+          const { networkPassphrase } = await currentKit.getNetwork();
+          setWalletNetworkPassphrase(networkPassphrase);
+        } catch {
+          setWalletNetworkPassphrase(undefined);
+        }
+
+        // Create or update account list
+        const newAccount: WalletAccount = {
+          address,
+          displayName: `${name} - ${address.slice(0, 6)}...${address.slice(-6)}`,
+        };
+
+        setPublicKey(address);
+        setWalletName(name);
+        setConnected(true);
+
+        // Check if account already exists in list
+        setAccounts((prevAccounts) => {
+          const existingIndex = prevAccounts.findIndex((acc) => acc.address === address);
+          let updatedAccounts: WalletAccount[];
+          let newIndex: number;
+
+          if (existingIndex >= 0) {
+            // Account already exists, switch to it
+            updatedAccounts = prevAccounts;
+            newIndex = existingIndex;
+          } else {
+            // New account, add to list
+            updatedAccounts = [...prevAccounts, newAccount];
+            newIndex = updatedAccounts.length - 1;
+          }
+
+          setCurrentAccountIndex(newIndex);
+          saveAccountsToStorage(updatedAccounts, newIndex, option.id);
+          return updatedAccounts;
+        });
+
+        storage.set('stellar_wallet_connected', 'true');
+        storage.set('stellar_wallet_id', option.id);
+        storage.set('stellar_wallet_address', address);
+        storage.set('stellar_wallet_name', name);
+
+        // Load balances
+        try {
+          const account = await serverRef.current.accounts().accountId(address).call();
+          setBalances(account.balances);
+        } catch (error: unknown) {
+          if (error && typeof error === 'object' && 'response' in error && (error as { response?: { status?: number } }).response?.status === 404) {
+            setBalances([]);
+          } else {
+            console.error('Failed to load balances:', error);
+            setBalances([]);
+          }
+        }
+      };
+
+      // `openModal()` invokes `onWalletSelected` from a DOM event listener
+      // without awaiting it, so any error thrown here would escape the outer
+      // try/catch as an unhandled rejection and fail to increment backoff
+      // (#1416). Catch and count connection failures directly inside the
+      // callback.
       const onWalletSelected = async (option: ISupportedWallet) => {
-          currentKit.setWallet(option.id);
-
-          const { address } = await currentKit.getAddress();
-          const { name } = option;
-
-          // Reached a real address — the connection succeeded. Reset the
-          // backoff counter so the next connect() (e.g. after a future
-          // disconnect) starts eager again.
-          connectFailureCountRef.current = 0;
-
-          // Not every wallet can answer getNetwork() (some, notably
-          // hardware wallets, throw or omit it) — a failure here must not
-          // fail the whole connection, it just means the mismatch banner
-          // has nothing to compare and stays hidden.
-          try {
-            const { networkPassphrase } = await currentKit.getNetwork();
-            setWalletNetworkPassphrase(networkPassphrase);
-          } catch {
-            setWalletNetworkPassphrase(undefined);
-          }
-
-          // Create or update account list
-          const newAccount: WalletAccount = {
-            address,
-            displayName: `${name} - ${address.slice(0, 6)}...${address.slice(-6)}`,
-          };
-
-          setPublicKey(address);
-          setWalletName(name);
-          setConnected(true);
-
-          // Check if account already exists in list
-          setAccounts((prevAccounts) => {
-            const existingIndex = prevAccounts.findIndex((acc) => acc.address === address);
-            let updatedAccounts: WalletAccount[];
-            let newIndex: number;
-
-            if (existingIndex >= 0) {
-              // Account already exists, switch to it
-              updatedAccounts = prevAccounts;
-              newIndex = existingIndex;
-            } else {
-              // New account, add to list
-              updatedAccounts = [...prevAccounts, newAccount];
-              newIndex = updatedAccounts.length - 1;
-            }
-
-            setCurrentAccountIndex(newIndex);
-            saveAccountsToStorage(updatedAccounts, newIndex, option.id);
-            return updatedAccounts;
-          });
-
-          storage.set('stellar_wallet_connected', 'true');
-          storage.set('stellar_wallet_id', option.id);
-          storage.set('stellar_wallet_address', address);
-          storage.set('stellar_wallet_name', name);
-
-          // Load balances
-          try {
-            const account = await serverRef.current.accounts().accountId(address).call();
-            setBalances(account.balances);
-          } catch (error: unknown) {
-            if (error && typeof error === 'object' && 'response' in error && (error as { response?: { status?: number } }).response?.status === 404) {
-              setBalances([]);
-            } else {
-              console.error('Failed to load balances:', error);
-              setBalances([]);
-            }
-          }
+        try {
+          await attemptConnect(option);
+        } catch (error) {
+          connectFailureCountRef.current += 1;
+          console.error('Failed to connect wallet:', error);
+        }
       };
 
       // `typeof` guard: `<button onClick={connect}>` (the documented usage)
@@ -540,7 +572,7 @@ export function WalletProvider({
         if (!option.isAvailable) {
           throw new Error(`${option.name} is not installed.`);
         }
-        await onWalletSelected(option);
+        await attemptConnect(option);
         return;
       }
 
