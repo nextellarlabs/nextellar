@@ -31,15 +31,6 @@ if (!hookEntries.length || !envExampleEntries.length) {
   process.exit(1);
 }
 
-// `configEntries` is filtered to files that exist, so guard against the filter
-// silently emptying it.
-if (!configEntries.length) {
-  console.error(
-    "Template discovery failed: no .nextellar/config.json files found under src/templates.",
-  );
-  process.exit(1);
-}
-
 const templateEntries = [...hookEntries, ...envExampleEntries];
 
 // Every starter and overlay that ships .nextellar/config.json must pack it, so
@@ -49,6 +40,15 @@ const configEntries = readdirSync("src/templates", { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => `src/templates/${entry.name}/.nextellar/config.json`)
   .filter((entry) => existsSync(entry));
+
+// `configEntries` is filtered to files that exist, so guard against the filter
+// silently emptying it.
+if (!configEntries.length) {
+  console.error(
+    "Template discovery failed: no .nextellar/config.json files found under src/templates.",
+  );
+  process.exit(1);
+}
 
 const requiredEntries = [
   "dist/bin/nextellar.js",

@@ -30,6 +30,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `EmptyState` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `ErrorBoundary` |  | yes | yes |  | yes | yes | yes | yes | yes | yes |  |
 | `FeeSelector` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `LiquidityPoolCard` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `LoadingBoundary` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
 | `MemoInput` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `NetworkMismatchBanner` |  | yes |  |  | yes |  | yes |  | yes | yes |  |
@@ -76,6 +77,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useFeeEstimate` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useHorizonStreaming` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useLiquidityPool` |  | yes |  |  | yes |  |  |  |  |  |  |
+| `useLiquidityPoolData` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useMultisigTransaction` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
 | `useOfferBook` |  | yes | yes |  | yes | yes | yes |  | yes |  |  |
 | `usePathPayment` |  | yes | yes |  | yes |  |  |  |  |  |  |

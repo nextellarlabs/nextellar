@@ -197,6 +197,34 @@ A method your wallet genuinely cannot support (many wallets don't implement
 clear error, rather than being omitted — omitting it is a type error, since
 `ModuleInterface` requires all of `KitActions` except `disconnect`.
 
+## Generating a module with the CLI
+
+Instead of writing the module and wiring it up by hand, let the CLI do it
+from the root of a TypeScript project:
+
+```bash
+npx nextellar add wallet-adapter my-wallet
+```
+
+This creates `src/lib/wallets/my-wallet-module.ts` (a `MyWalletModule` class
+with TODOs for each `ModuleInterface` method) and
+`src/__tests__/my-wallet-module.test.ts`, then registers the module in
+`src/lib/stellar-wallet-kit.ts`: an import, the `my_wallet` id in
+`INJECTED_WALLETS`, and a `walletList.includes("my_wallet")` push.
+
+- The name is normalized to kebab-case (`MyWallet`, `my_wallet` and
+  `my wallet` all become `my-wallet`). Names must start with a letter and use
+  only letters, digits and hyphens (max 40 characters). Built-in wallet names
+  (`freighter`, `albedo`, `lobstr`, `xbull`, `hana`, `ledger`,
+  `walletconnect`, …) are rejected.
+- Existing module or test files are never overwritten unless you pass
+  `--force`. Registration is idempotent, so re-running never duplicates the
+  import or the wallet-list entry.
+- `--dry-run` prints what would be created without writing anything.
+- If `stellar-wallet-kit.ts` has been edited so that it can no longer be
+  patched, the command stops before writing anything and tells you to
+  register the module manually, as described below.
+
 ## Registering the module
 
 Add it to the `modules` array in `src/lib/stellar-wallet-kit.ts`, following

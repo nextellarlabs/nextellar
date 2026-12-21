@@ -7,13 +7,18 @@ import {
   Operation, 
   Networks, 
   Asset,
-  Memo,
-  BASE_FEE
+  Memo
 } from '@stellar/stellar-sdk';
 import { ISupportedWallet } from "@creit.tech/stellar-wallets-kit";
 import { kit } from '../lib/stellar-wallet-kit';
 import { storage } from '../lib/storage';
 import { classifyHorizonError } from '../lib/horizon-errors';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmissionStatus,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 // Use Horizon.Server instead of just Server
 const Server = Horizon.Server;
@@ -37,6 +42,14 @@ export interface PaymentOptions {
   asset?: 'XLM' | { code: string; issuer: string };
   memo?: string;
   secret?: string; // DEV-ONLY: For local signing in development
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
+  fee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops when using Horizon `fee_stats` (default `100_000`). */
+  maxFeeStroops?: number | string;
+  /** Options controlling Horizon 504 timeout recovery polling and status callbacks. */
+  timeoutRecovery?: SubmitWithTimeoutOptions;
 }
 
 /**
@@ -51,6 +64,7 @@ export interface StellarWalletState {
   disconnect: () => void;
   refreshBalances: () => Promise<void>;
   sendPayment?: (opts: PaymentOptions) => Promise<Horizon.HorizonApi.SubmitTransactionResponse>;
+  paymentStatus?: SubmissionStatus;
 }
 
 /**
@@ -87,6 +101,7 @@ export function useStellarWallet(
   const [publicKey, setPublicKey] = useState<string>();
   const [walletName, setWalletName] = useState<string>();
   const [balances, setBalances] = useState<Balance[]>([]);
+  const [paymentStatus, setPaymentStatus] = useState<SubmissionStatus>('idle');
   const [server] = useState(() => new Server(horizonUrl));
   const connectionSeqRef = useRef(0);
 
@@ -225,9 +240,16 @@ export function useStellarWallet(
         ? Asset.native() 
         : new Asset(opts.asset.code, opts.asset.issuer);
 
+      // Resolve surge-aware base fee from Horizon fee_stats (or explicit override)
+      const fee = await resolveBaseFee(server, {
+        fee: opts.fee,
+        percentile: opts.feePercentile,
+        maxFeeStroops: opts.maxFeeStroops,
+      });
+
       // Build transaction
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: network,
       });
 
@@ -254,9 +276,19 @@ export function useStellarWallet(
         networkPassphrase: network,
       });
 
-      // Submit to network
+      // Submit to network with Horizon 504 hash-check recovery (#1401)
       const signedTransaction = TransactionBuilder.fromXDR(signedTxXdr, network);
-      const result = await server.submitTransaction(signedTransaction);
+      const result = await submitTransactionWithTimeoutRecovery<Horizon.HorizonApi.SubmitTransactionResponse>(
+        server,
+        signedTransaction,
+        {
+          ...opts.timeoutRecovery,
+          onStatusChange: (nextStatus, info) => {
+            setPaymentStatus(nextStatus);
+            opts.timeoutRecovery?.onStatusChange?.(nextStatus, info);
+          },
+        }
+      );
       
       await refreshBalances(); // Refresh balances after successful payment
       return result;
@@ -317,5 +349,6 @@ export function useStellarWallet(
     disconnect,
     refreshBalances,
     sendPayment: connected ? sendPayment : undefined,
+    paymentStatus,
   };
 }
