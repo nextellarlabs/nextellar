@@ -128,6 +128,7 @@ Pull requests that change files under `src/templates/` must add an entry under
   `sendTransactionWithRetry`, tolerate transient network errors up to a
   configurable limit in `pollTransactionStatus`, and accept `timeout`/`timeoutMs`
   and `AbortSignal` options. (#1393)
+- `verifySep45Challenge` in `default` template's `lib/sep45.ts` now cryptographically verifies the server authorization entry's Ed25519 signature against `SIGNING_KEY`, compares `challenge.networkPassphrase` against the active network, and validates `client_domain_account` entries when `clientDomain` is set. (#1420)
 - `default` template `package.json` had a missing comma and a duplicate
   `lucide-react` entry, so scaffolded apps could not install and Jest could not
   resolve any file under the template.

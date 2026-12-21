@@ -1,4 +1,10 @@
-import { xdr, Address, Keypair, StellarToml } from "@stellar/stellar-sdk";
+import {
+  authorizeEntry,
+  xdr,
+  Address,
+  Keypair,
+  StellarToml,
+} from "@stellar/stellar-sdk";
 import {
   discoverSep45Endpoint,
   fetchSep45Challenge,
@@ -17,9 +23,11 @@ const mockResolve = jest.spyOn(StellarToml.Resolver, "resolve");
 const HOME_DOMAIN = "example.com";
 const WEB_AUTH_DOMAIN = "auth.example.com";
 const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
+const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
 
 const clientKp = Keypair.random();
 const serverKp = Keypair.random();
+const clientDomainKp = Keypair.random();
 const contractId = Address.contract(Buffer.alloc(32, 7)).toString();
 
 /** Builds a `web_auth_verify` args ScMap matching the shared fields every entry must carry. */
@@ -82,6 +90,40 @@ function buildEntry({
   return new xdr.SorobanAuthorizationEntry({ credentials, rootInvocation });
 }
 
+/** Builds a valid, matching client + cryptographically signed server entry pair for the happy path. */
+async function buildSignedServerEntry(
+  argsMap: xdr.ScVal,
+  {
+    signer = serverKp,
+    holderAddress = serverKp.publicKey(),
+    networkPassphrase = NETWORK_PASSPHRASE,
+    contractAddressId = contractId,
+    functionName = "web_auth_verify",
+    validUntilLedgerSeq = 1000,
+  }: {
+    signer?: Keypair;
+    holderAddress?: string;
+    networkPassphrase?: string;
+    contractAddressId?: string;
+    functionName?: string;
+    validUntilLedgerSeq?: number;
+  } = {},
+): Promise<xdr.SorobanAuthorizationEntry> {
+  const unsigned = buildEntry({
+    holderAddress,
+    argsMap,
+    contractAddressId,
+    functionName,
+    signed: false,
+  });
+  return authorizeEntry(
+    unsigned,
+    signer,
+    validUntilLedgerSeq,
+    networkPassphrase,
+  );
+}
+
 /** Builds a valid, matching client + server entry pair for the happy path. */
 function buildValidEntryPair() {
   const argsMap = buildArgsMap();
@@ -93,6 +135,21 @@ function buildValidEntryPair() {
     holderAddress: serverKp.publicKey(),
     argsMap,
     signed: true,
+  });
+  return { clientEntry, serverEntry, argsMap };
+}
+
+async function buildSignedValidEntryPair(
+  argsOverrides: Partial<Record<string, string>> = {},
+  networkPassphrase: string = NETWORK_PASSPHRASE,
+) {
+  const argsMap = buildArgsMap(argsOverrides);
+  const clientEntry = buildEntry({
+    holderAddress: clientKp.publicKey(),
+    argsMap,
+  });
+  const serverEntry = await buildSignedServerEntry(argsMap, {
+    networkPassphrase,
   });
   return { clientEntry, serverEntry, argsMap };
 }
@@ -329,16 +386,22 @@ describe("verifySep45Challenge", () => {
     homeDomain: HOME_DOMAIN,
     webAuthDomain: WEB_AUTH_DOMAIN,
     account: clientKp.publicKey(),
+    networkPassphrase: NETWORK_PASSPHRASE,
   };
 
   function challengeFrom(
     entries: xdr.SorobanAuthorizationEntry[],
+    networkPassphrase: string | undefined = NETWORK_PASSPHRASE,
   ): Sep45Challenge {
-    return { entries, raw: encodeEntriesForFixture(entries) };
+    return {
+      entries,
+      raw: encodeEntriesForFixture(entries),
+      networkPassphrase,
+    };
   }
 
-  it("accepts a well-formed challenge and returns the shared args", () => {
-    const { clientEntry, serverEntry, argsMap } = buildValidEntryPair();
+  it("accepts a cryptographically signed challenge matching SIGNING_KEY and active network", async () => {
+    const { clientEntry, serverEntry } = await buildSignedValidEntryPair();
     const args = verifySep45Challenge(
       challengeFrom([clientEntry, serverEntry]),
       baseOpts,
@@ -346,7 +409,162 @@ describe("verifySep45Challenge", () => {
 
     expect(args.account).toBe(clientKp.publicKey());
     expect(args.web_auth_domain_account).toBe(serverKp.publicKey());
-    void argsMap;
+  });
+
+  it("rejects a challenge whose server signature is signed by an impostor key", async () => {
+    const impostorKp = Keypair.random();
+    const argsMap = buildArgsMap();
+    const clientEntry = buildEntry({
+      holderAddress: clientKp.publicKey(),
+      argsMap,
+    });
+    const wronglySignedServerEntry = await buildSignedServerEntry(argsMap, {
+      signer: impostorKp,
+      holderAddress: serverKp.publicKey(),
+    });
+
+    expect(() =>
+      verifySep45Challenge(
+        challengeFrom([clientEntry, wronglySignedServerEntry]),
+        baseOpts,
+      ),
+    ).toThrow("Server Account entry signature is invalid for SIGNING_KEY");
+  });
+
+  it("rejects a challenge whose server signature was signed for a different network passphrase", async () => {
+    const { clientEntry, serverEntry } = await buildSignedValidEntryPair(
+      {},
+      MAINNET_PASSPHRASE,
+    );
+
+    expect(() =>
+      verifySep45Challenge(
+        challengeFrom([clientEntry, serverEntry], NETWORK_PASSPHRASE),
+        baseOpts,
+      ),
+    ).toThrow("Server Account entry signature is invalid for SIGNING_KEY");
+  });
+
+  it("rejects a challenge with a non-vector/fake signature payload on the server entry", () => {
+    const { clientEntry, serverEntry } = buildValidEntryPair();
+
+    expect(() =>
+      verifySep45Challenge(challengeFrom([clientEntry, serverEntry]), baseOpts),
+    ).toThrow("Server Account entry signature is malformed");
+  });
+
+  it("rejects a challenge whose returned network_passphrase differs from the active network", async () => {
+    const { clientEntry, serverEntry } = await buildSignedValidEntryPair();
+
+    expect(() =>
+      verifySep45Challenge(
+        challengeFrom([clientEntry, serverEntry], MAINNET_PASSPHRASE),
+        baseOpts,
+      ),
+    ).toThrow('"network_passphrase"');
+  });
+
+  it("validates client domain entries when clientDomain is set", async () => {
+    const argsOverrides = {
+      client_domain: "wallet.example",
+      client_domain_account: clientDomainKp.publicKey(),
+    };
+    const { clientEntry, serverEntry, argsMap } =
+      await buildSignedValidEntryPair(argsOverrides);
+    const clientDomainEntry = buildEntry({
+      holderAddress: clientDomainKp.publicKey(),
+      argsMap,
+      signed: false,
+    });
+
+    const args = verifySep45Challenge(
+      challengeFrom([clientEntry, serverEntry, clientDomainEntry]),
+      {
+        ...baseOpts,
+        clientDomain: "wallet.example",
+        clientDomainAccount: clientDomainKp.publicKey(),
+      },
+    );
+
+    expect(args.client_domain).toBe("wallet.example");
+    expect(args.client_domain_account).toBe(clientDomainKp.publicKey());
+  });
+
+  it("rejects when clientDomain is set but client_domain_account is missing from args", async () => {
+    const { clientEntry, serverEntry } = await buildSignedValidEntryPair({
+      client_domain: "wallet.example",
+    });
+
+    expect(() =>
+      verifySep45Challenge(challengeFrom([clientEntry, serverEntry]), {
+        ...baseOpts,
+        clientDomain: "wallet.example",
+      }),
+    ).toThrow('"client_domain_account" is required');
+  });
+
+  it("rejects when clientDomain is set but no authorization entry is credentialed to client_domain_account", async () => {
+    const { clientEntry, serverEntry } = await buildSignedValidEntryPair({
+      client_domain: "wallet.example",
+      client_domain_account: clientDomainKp.publicKey(),
+    });
+
+    expect(() =>
+      verifySep45Challenge(challengeFrom([clientEntry, serverEntry]), {
+        ...baseOpts,
+        clientDomain: "wallet.example",
+        clientDomainAccount: clientDomainKp.publicKey(),
+      }),
+    ).toThrow(
+      "no authorization entry is credentialed to the Client Domain Account",
+    );
+  });
+
+  it("rejects when clientDomainAccount does not match args.client_domain_account", async () => {
+    const otherDomainKp = Keypair.random();
+    const { clientEntry, serverEntry, argsMap } =
+      await buildSignedValidEntryPair({
+        client_domain: "wallet.example",
+        client_domain_account: otherDomainKp.publicKey(),
+      });
+    const clientDomainEntry = buildEntry({
+      holderAddress: otherDomainKp.publicKey(),
+      argsMap,
+    });
+
+    expect(() =>
+      verifySep45Challenge(
+        challengeFrom([clientEntry, serverEntry, clientDomainEntry]),
+        {
+          ...baseOpts,
+          clientDomain: "wallet.example",
+          clientDomainAccount: clientDomainKp.publicKey(),
+        },
+      ),
+    ).toThrow('"client_domain_account" does not match');
+  });
+
+  it("rejects when the client domain authorization entry is already pre-signed", async () => {
+    const { clientEntry, serverEntry, argsMap } =
+      await buildSignedValidEntryPair({
+        client_domain: "wallet.example",
+        client_domain_account: clientDomainKp.publicKey(),
+      });
+    const signedClientDomainEntry = await buildSignedServerEntry(argsMap, {
+      signer: clientDomainKp,
+      holderAddress: clientDomainKp.publicKey(),
+    });
+
+    expect(() =>
+      verifySep45Challenge(
+        challengeFrom([clientEntry, serverEntry, signedClientDomainEntry]),
+        {
+          ...baseOpts,
+          clientDomain: "wallet.example",
+          clientDomainAccount: clientDomainKp.publicKey(),
+        },
+      ),
+    ).toThrow("Client Domain Account entry must be unsigned");
   });
 
   it("throws when the challenge has no entries", () => {
@@ -528,20 +746,16 @@ describe("verifySep45Challenge", () => {
     ).toThrow("no authorization entry is credentialed to the Server Account");
   });
 
-  it("throws when no entry is credentialed to the Client Account", () => {
+  it("throws when no entry is credentialed to the Client Account", async () => {
     const argsMap = buildArgsMap();
-    const serverEntry = buildEntry({
-      holderAddress: serverKp.publicKey(),
-      argsMap,
-      signed: true,
-    });
+    const serverEntry = await buildSignedServerEntry(argsMap);
 
     expect(() =>
       verifySep45Challenge(challengeFrom([serverEntry]), baseOpts),
     ).toThrow("no authorization entry is credentialed to the Client Account");
   });
 
-  it("throws when an entry's contract_address does not match WEB_AUTH_CONTRACT_ID", () => {
+  it("throws when an entry's contract_address does not match WEB_AUTH_CONTRACT_ID", async () => {
     const wrongContractId = Address.contract(Buffer.alloc(32, 9)).toString();
     const argsMap = buildArgsMap();
     const clientEntry = buildEntry({
@@ -549,11 +763,7 @@ describe("verifySep45Challenge", () => {
       argsMap,
       contractAddressId: wrongContractId,
     });
-    const serverEntry = buildEntry({
-      holderAddress: serverKp.publicKey(),
-      argsMap,
-      signed: true,
-    });
+    const serverEntry = await buildSignedServerEntry(argsMap);
 
     expect(() =>
       verifySep45Challenge(challengeFrom([clientEntry, serverEntry]), baseOpts),
