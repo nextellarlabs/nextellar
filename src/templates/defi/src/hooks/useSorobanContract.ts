@@ -210,7 +210,14 @@ export function useSorobanContract(
   const networkPassphrase =
     network === "TESTNET" ? Networks.TESTNET : Networks.PUBLIC;
 
-  const rpcServer = useMemo(() => new rpc.Server(sorobanRpc), [sorobanRpc]);
+  const rpcServer = useMemo(() => {
+    // An unreplaced scaffold placeholder must not throw during render, and a
+    // local http:// RPC (standalone quickstart) has to be allowed explicitly.
+    const url = sorobanRpc.startsWith("{{")
+      ? "https://soroban-testnet.stellar.org"
+      : sorobanRpc;
+    return new rpc.Server(url, { allowHttp: url.startsWith("http://") });
+  }, [sorobanRpc]);
 
   const toXdrValue = useCallback((arg: TypedArg): xdr.ScVal => {
     let value: unknown;

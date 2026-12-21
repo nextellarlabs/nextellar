@@ -80,7 +80,10 @@ describe("JS templates no-undef check (#1392)", () => {
       const violations: string[] = [];
       for (const file of files) {
         const rel = path.relative(TEMPLATES_ROOT, file);
-        const source = fs.readFileSync(file, "utf8");
+        // Scaffold tokens are replaced at generation time; stand in a literal.
+        const source = fs
+          .readFileSync(file, "utf8")
+          .replace(/(?<!['"`])\{\{[A-Z_]+\}\}/g, "[]");
         const errors = checkNoUndef(source, rel);
         for (const err of errors) {
           violations.push(
