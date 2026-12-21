@@ -6,6 +6,7 @@ import { useWalletConfig } from '../contexts';
 const DEFAULT_SOROBAN_RPC = 'https://soroban-testnet.stellar.org';
 const DEFAULT_POLL_INTERVAL_MS = 10000;
 const ERROR_POLL_MULTIPLIER = 2; // poll at 2× normal interval after errors
+export const MAX_BACKOFF_MS = 30000;
 const MAX_RETRIES = 3;
 const BACKOFF_BASE_MS = 1000; // 1s → 3s → 9s (exponential ×3)
 // ── Helper ─────────────────────────────────────────────────────────────────────
@@ -168,7 +169,7 @@ export function useSorobanEvents(contractId, opts = {}) {
         if (!pollIntervalMs || !isMountedRef.current)
             return;
         const interval = errorMode
-            ? pollIntervalMs * ERROR_POLL_MULTIPLIER
+            ? Math.min(pollIntervalMs * ERROR_POLL_MULTIPLIER, MAX_BACKOFF_MS)
             : pollIntervalMs;
         pollTimerRef.current = setTimeout(async () => {
             if (!isMountedRef.current || isFetchingRef.current)

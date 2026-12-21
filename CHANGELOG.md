@@ -80,6 +80,25 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Fixed
 
+- `contracts-template/contracts/counter`: store an admin address on first
+  `initialize` (rejecting reinitialization with `CounterError::AlreadyInitialized`),
+  require admin authorization for `reset`, extend instance TTL on every write
+  with documented ledger thresholds, and add Rust unit tests covering double
+  initialize, unauthorized reset, and TTL extension. (#1382)
+- `contracts-template/src/lib/contracts`, `useSorobanContract`, and `CounterDemo`:
+  validate contract IDs with `validateContractId` semantics into a structured
+  unconfigured state, return an error state from `useSorobanContract` instead of
+  throwing during render, and render a `ContractSetupHint` component when the
+  placeholder or an invalid contract ID is configured. (#1384)
+- `js-template/src/hooks/useSorobanEvents.js`: define and export
+  `MAX_BACKOFF_MS = 30000` (matching the TS and `js-defi` templates) to fix the
+  `ReferenceError` on the first retry, and add a `no-undef` test suite across
+  all JS templates plus fake-timer retry tests. (#1392)
+- `default/src/lib/soroban-helpers.ts`: handle `TRY_AGAIN_LATER` (with
+  exponential backoff) and `DUPLICATE` (treated as already submitted) via
+  `sendTransactionWithRetry`, tolerate transient network errors up to a
+  configurable limit in `pollTransactionStatus`, and accept `timeout`/`timeoutMs`
+  and `AbortSignal` options. (#1393)
 - `default` template `package.json` had a missing comma and a duplicate
   `lucide-react` entry, so scaffolded apps could not install and Jest could not
   resolve any file under the template.

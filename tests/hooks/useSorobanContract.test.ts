@@ -262,15 +262,29 @@ describe("useSorobanContract", () => {
     expect(txXdr).toMatch(/^[A-Za-z0-9+/=]+$/);
   });
 
-  it("invalid contract ID is surfaced", () => {
-    expect(() =>
-      renderHook(() =>
-        useSorobanContract({
-          contractId: "invalid-contract-id",
-          sorobanRpc: SOROBAN_RPC_URL,
-        }),
-      ),
-    ).toThrow(/Invalid Soroban contract ID/);
+  it("invalid contract ID returns an error state without throwing on render", async () => {
+    const { result } = renderHook(() =>
+      useSorobanContract({
+        contractId: "invalid-contract-id",
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
+    );
+
+    expect(result.current.isConfigured).toBe(false);
+    expect(result.current.error).toBeInstanceOf(Error);
+    expect(result.current.error?.message).toMatch(
+      /Invalid Soroban contract ID/,
+    );
+
+    await expect(
+      result.current.callFunction("get_count", []),
+    ).rejects.toThrow(/Invalid Soroban contract ID/);
+    await expect(
+      result.current.simulateContractCall("get_count", []),
+    ).rejects.toThrow(/Invalid Soroban contract ID/);
+    await expect(
+      result.current.buildInvokeXDR("increment", []),
+    ).rejects.toThrow(/Invalid Soroban contract ID/);
   });
 
   it("network failure is surfaced through MSW", async () => {
