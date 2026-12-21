@@ -12,6 +12,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 ### Fixed
 
 - Extended `stellarResultCodes` across templates with `tx_fee_bump_inner_failed`, `tx_bad_sponsorship`, `tx_bad_min_seq_age_or_gap`, `tx_malformed`, `tx_soroban_invalid`, `op_src_no_trust`, `op_src_not_authorized`, `op_under_dest_min`, `op_over_source_max`, and `op_not_supported`, added `inner_transaction` decoding for fee-bump errors, and switched `useTrustlines` to `decodeResultCodes`. (#1402)
+- Updated `useHorizonStreaming` (`default` and `js-template`) to resume reconnects from the last received `paging_token`, clear fallback polling and reconnect timers across transitions and unmounts, guard against repeated `onerror` timer stacking, and mark `streaming` true only after stream open or first message. (#1406)
 
 ### Added
 

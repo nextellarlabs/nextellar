@@ -51,11 +51,20 @@ export function useHorizonStreaming(
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef(0);
+  const lastPagingTokenRef = useRef<string | null>(null);
+  const streamTargetRef = useRef<string | null>(null);
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
 
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, []);
+
   const clearPoll = useCallback(() => {
-    if (pollRef.current) {
+    if (pollRef.current !== null) {
       clearInterval(pollRef.current);
       pollRef.current = null;
     }
@@ -65,28 +74,33 @@ export function useHorizonStreaming(
   const stop = useCallback(() => {
     closeStreamRef.current?.();
     closeStreamRef.current = null;
-    if (reconnectTimerRef.current) {
-      clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
+    clearReconnectTimer();
     clearPoll();
+    reconnectAttemptRef.current = 0;
     setStreaming(false);
-  }, [clearPoll]);
+  }, [clearPoll, clearReconnectTimer]);
 
   const startPolling = useCallback(() => {
-    if (pollRef.current) return;
+    if (pollRef.current !== null) return;
     const interval = Math.max(pollIntervalMs, MIN_POLL_MS);
     pollRef.current = setInterval(() => onUpdateRef.current(), interval);
     setPolling(true);
   }, [pollIntervalMs]);
 
   useEffect(() => {
+    const targetKey = `${horizonUrl}|${streamType}|${publicKey ?? ''}`;
+    if (streamTargetRef.current !== targetKey) {
+      streamTargetRef.current = targetKey;
+      lastPagingTokenRef.current = null;
+    }
+
     if (!enabled || paused || !publicKey || typeof window === 'undefined') {
       stop();
       return;
     }
 
     let cancelled = false;
+    let streamGeneration = 0;
     const server = new Horizon.Server(horizonUrl);
     const requestBuilder =
       streamType === 'effects'
@@ -97,29 +111,71 @@ export function useHorizonStreaming(
 
     const connectStream = () => {
       if (cancelled) return;
+      clearReconnectTimer();
+      closeStreamRef.current?.();
+      closeStreamRef.current = null;
+
+      streamGeneration += 1;
+      const currentGen = streamGeneration;
+      const isCurrent = () => !cancelled && currentGen === streamGeneration;
+      const cursor = lastPagingTokenRef.current ?? 'now';
+
       try {
-        const close = requestBuilder.cursor('now').stream({
-          onmessage: () => {
+        type StreamHandlers = {
+          onopen?: () => void;
+          onmessage?: (record?: { paging_token?: string }) => void;
+          onerror?: (err?: unknown) => void;
+        };
+        const handlers: StreamHandlers = {
+          onopen: () => {
+            if (!isCurrent()) return;
             reconnectAttemptRef.current = 0;
+            clearPoll();
+            setStreaming(true);
+          },
+          onmessage: (record?: { paging_token?: string }) => {
+            if (!isCurrent()) return;
+            if (
+              record &&
+              typeof record === 'object' &&
+              typeof record.paging_token === 'string' &&
+              record.paging_token.length > 0
+            ) {
+              lastPagingTokenRef.current = record.paging_token;
+            }
+            reconnectAttemptRef.current = 0;
+            clearPoll();
             setStreaming(true);
             onUpdateRef.current();
           },
           onerror: () => {
+            if (!isCurrent()) return;
+            // Invalidate this generation so duplicate onerror events on a closing
+            // stream cannot overwrite or stack reconnect timers.
+            streamGeneration += 1;
             closeStreamRef.current?.();
             closeStreamRef.current = null;
             setStreaming(false);
             startPolling();
+            clearReconnectTimer();
             reconnectAttemptRef.current += 1;
             const delay = Math.min(
               1000 * 2 ** reconnectAttemptRef.current,
               MAX_RECONNECT_MS,
             );
-            reconnectTimerRef.current = setTimeout(connectStream, delay);
+            reconnectTimerRef.current = setTimeout(() => {
+              reconnectTimerRef.current = null;
+              connectStream();
+            }, delay);
           },
-        });
+        };
+        const close = requestBuilder.cursor(cursor).stream(
+          handlers as unknown as Parameters<typeof requestBuilder.stream>[0],
+        );
         closeStreamRef.current = close;
-        setStreaming(true);
       } catch {
+        closeStreamRef.current = null;
+        clearReconnectTimer();
         setStreaming(false);
         startPolling();
       }
@@ -129,9 +185,20 @@ export function useHorizonStreaming(
 
     return () => {
       cancelled = true;
+      streamGeneration += 1;
       stop();
     };
-  }, [enabled, paused, publicKey, horizonUrl, streamType, startPolling, stop]);
+  }, [
+    enabled,
+    paused,
+    publicKey,
+    horizonUrl,
+    streamType,
+    startPolling,
+    clearPoll,
+    clearReconnectTimer,
+    stop,
+  ]);
 
   return { streaming, polling, stop };
 }
