@@ -167,8 +167,10 @@ program
 
 // Add subcommand: nextellar add <feature> | nextellar add --list
 program
-  .command("add [feature]")
-  .description("Add a Stellar feature to an existing Next.js project")
+  .command("add [feature] [name]")
+  .description(
+    "Add a Stellar feature to an existing Next.js project (or `add wallet-adapter <name>` for a custom wallet adapter)",
+  )
   .option("--list", "show all available features")
   .option("--force", "overwrite existing files")
   .option("--skip-install", "skip installing npm dependencies")
@@ -182,6 +184,7 @@ program
   .action(
     async (
       feature: string | undefined,
+      name: string | undefined,
       cmdOpts: {
         list?: boolean;
         force?: boolean;
@@ -224,6 +227,28 @@ program
               " to see options.",
           );
           return await exitWithTelemetry(1);
+        }
+        if (feature.trim().toLowerCase() === "wallet-adapter") {
+          if (!name || name.trim() === "") {
+            printError(
+              "Please specify a name: " +
+                pc.cyan("nextellar add wallet-adapter <name>"),
+            );
+            return await exitWithTelemetry(1);
+          }
+          const { runAddWalletAdapter } =
+            await import("../src/lib/add-wallet-adapter.js");
+          const adapterResult = await runAddWalletAdapter(name, {
+            force: cmdOpts.force,
+            dryRun: cmdOpts.dryRun,
+          });
+          if (!adapterResult.success) {
+            printError(
+              adapterResult.message ?? "Failed to add wallet adapter.",
+            );
+            await exitWithTelemetry(1);
+          }
+          return;
         }
         const result = await runAdd(feature, {
           force: cmdOpts.force,

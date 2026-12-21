@@ -3,7 +3,8 @@ import fs from "fs-extra";
 import { getTelemetryStatus } from "./telemetry.js";
 import { NEXTELLAR_DIRNAME } from "./nextellar-home.js";
 
-export type AuditAction = "add" | "add-contract" | "upgrade";
+export type AuditAction =
+  "add" | "add-contract" | "add-wallet-adapter" | "upgrade";
 
 export interface AuditLogEntry {
   timestamp: string;
