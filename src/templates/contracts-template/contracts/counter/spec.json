@@ -3,8 +3,13 @@
   "functions": [
     {
       "name": "initialize",
-      "doc": "Initialize the counter to a starting value",
+      "doc": "Initialize the counter with an admin address and starting value. Can only be called once",
       "inputs": [
+        {
+          "name": "admin",
+          "type": "address",
+          "doc": "The admin address authorized to reset the counter"
+        },
         {
           "name": "initial_count",
           "type": "i32",
@@ -12,6 +17,17 @@
         }
       ],
       "outputs": []
+    },
+    {
+      "name": "admin",
+      "doc": "Return the admin address authorized to reset the counter",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ]
     },
     {
       "name": "get_count",
@@ -65,9 +81,21 @@
     },
     {
       "name": "reset",
-      "doc": "Reset the counter to 0",
+      "doc": "Reset the counter to 0. Requires the stored admin's authorization",
       "inputs": [],
       "outputs": []
+    }
+  ],
+  "errorCodes": [
+    {
+      "code": 1,
+      "name": "AlreadyInitialized",
+      "doc": "The counter contract has already been initialized"
+    },
+    {
+      "code": 2,
+      "name": "NotInitialized",
+      "doc": "The counter contract has not been initialized yet"
     }
   ]
 }

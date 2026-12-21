@@ -140,6 +140,8 @@ export interface SorobanContractReturn {
   ) => Promise<rpc.Api.SendTransactionResponse>;
   loading: boolean;
   error?: Error | null;
+  /** False when `contractId` is missing, a placeholder, or not a valid StrKey contract address. */
+  isConfigured?: boolean;
 }
 
 /**
@@ -321,11 +323,14 @@ export function useSorobanContract(
     network = "TESTNET",
   } = opts;
 
-  if (!isValidContractId(contractId)) {
-    throw new Error(
+  const invalidContractIdError = useMemo<Error | null>(() => {
+    if (isValidContractId(contractId)) {
+      return null;
+    }
+    return new Error(
       `Invalid Soroban contract ID: "${contractId}". Must be a valid StrKey-encoded contract address (56 characters, starting with "C"). Did you forget to set your contract ID in .env.local?`,
     );
-  }
+  }, [contractId]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -728,6 +733,10 @@ export function useSorobanContract(
       name: string,
       args: TypedArg[] = []
     ): Promise<SimulateContractCallResult> => {
+      if (invalidContractIdError) {
+        setError(invalidContractIdError);
+        throw invalidContractIdError;
+      }
       setLoading(true);
       setError(null);
 
@@ -777,7 +786,7 @@ export function useSorobanContract(
         setLoading(false);
       }
     },
-    [contractId, networkPassphrase, rpcServer, toXdrValue, fromXdrValue]
+    [contractId, invalidContractIdError, networkPassphrase, rpcServer, toXdrValue, fromXdrValue]
   );
 
   // ── buildInvokeXDR ─────────────────────────────────────────────────────────
@@ -894,6 +903,10 @@ export function useSorobanContract(
       if (calls.length === 0) {
         throw new Error("simulateBatchContractCall requires at least one call");
       }
+      if (invalidContractIdError) {
+        setError(invalidContractIdError);
+        throw invalidContractIdError;
+      }
 
       setLoading(true);
       setError(null);
@@ -941,7 +954,7 @@ export function useSorobanContract(
         setLoading(false);
       }
     },
-    [buildSingleCallTransaction, rpcServer, fromXdrValue]
+    [buildSingleCallTransaction, invalidContractIdError, rpcServer, fromXdrValue]
   );
 
   /**
@@ -1061,6 +1074,7 @@ export function useSorobanContract(
     buildBatchInvokeXDRs,
     submitInvokeWithSecret,
     loading,
-    error,
+    error: invalidContractIdError ?? error,
+    isConfigured: invalidContractIdError === null,
   };
 }
