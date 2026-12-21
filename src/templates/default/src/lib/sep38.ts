@@ -178,6 +178,11 @@ export async function fetchSep38IndicativePrice(
       "fetchSep38IndicativePrice: exactly one of sellAmount or buyAmount is required.",
     );
   }
+  if (request.sellAmount && request.buyAmount) {
+    throw new Sep38Error(
+      "fetchSep38IndicativePrice: provide sellAmount or buyAmount, not both.",
+    );
+  }
 
   const query = buildQuery({
     sell_asset: request.sellAsset,
@@ -221,6 +226,11 @@ export async function fetchSep38FirmQuote(
       "fetchSep38FirmQuote: exactly one of sellAmount or buyAmount is required.",
     );
   }
+  if (request.sellAmount && request.buyAmount) {
+    throw new Sep38Error(
+      "fetchSep38FirmQuote: provide sellAmount or buyAmount, not both.",
+    );
+  }
 
   const base = request.quoteServer.replace(/\/$/, "");
 
@@ -251,6 +261,38 @@ export async function fetchSep38FirmQuote(
   if (!raw.expires_at) {
     throw new Sep38Error(
       "fetchSep38FirmQuote: server response is missing required expires_at.",
+    );
+  }
+
+  // Validate that the returned quote's assets match what was requested.
+  if (raw.sell_asset !== request.sellAsset) {
+    throw new Sep38Error(
+      `fetchSep38FirmQuote: server returned sell_asset "${raw.sell_asset}" but "${request.sellAsset}" was requested.`,
+    );
+  }
+  if (raw.buy_asset !== request.buyAsset) {
+    throw new Sep38Error(
+      `fetchSep38FirmQuote: server returned buy_asset "${raw.buy_asset}" but "${request.buyAsset}" was requested.`,
+    );
+  }
+
+  // Validate that the returned amounts are non-empty strings.
+  if (!raw.sell_amount || !raw.buy_amount) {
+    throw new Sep38Error(
+      "fetchSep38FirmQuote: server response is missing sell_amount or buy_amount.",
+    );
+  }
+
+  // Reject quotes that have already expired.
+  const expiresAt = new Date(raw.expires_at);
+  if (isNaN(expiresAt.getTime())) {
+    throw new Sep38Error(
+      `fetchSep38FirmQuote: server returned an invalid expires_at value: "${raw.expires_at}".`,
+    );
+  }
+  if (expiresAt <= new Date()) {
+    throw new Sep38Error(
+      `fetchSep38FirmQuote: server returned a quote that has already expired (expires_at: "${raw.expires_at}").`,
     );
   }
 

@@ -16,6 +16,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
+const IDENTITIES = [
+  { role: "owner", auth_methods: [{ type: "email", value: "a@example.com" }] },
+];
+
 const mockResolve = jest.spyOn(StellarToml.Resolver, "resolve");
 
 describe("useSep30Recovery (#1227)", () => {
@@ -60,7 +64,7 @@ describe("useSep30Recovery (#1227)", () => {
     expect(result.current.loading).toBe(false);
   });
 
-  it("registers recovery signers against an explicit serverUrl", async () => {
+  it("registers recovery identities against an explicit serverUrl", async () => {
     (global.fetch as jest.Mock).mockResolvedValue(jsonResponse({}));
 
     const { result } = renderHook(() => useSep30Recovery());
@@ -69,13 +73,13 @@ describe("useSep30Recovery (#1227)", () => {
       await result.current.register({
         accountId: "GACCOUNT",
         authToken: "jwt",
-        signers: ["GSIGNER1", "GSIGNER2"],
+        identities: IDENTITIES,
         serverUrl: "https://recovery.example.com",
       });
     });
 
     expect(global.fetch).toHaveBeenCalledWith(
-      "https://recovery.example.com/accounts/GACCOUNT/signers",
+      "https://recovery.example.com/accounts/GACCOUNT",
       expect.objectContaining({ method: "POST" }),
     );
     expect(result.current.error).toBeNull();
@@ -89,15 +93,15 @@ describe("useSep30Recovery (#1227)", () => {
         result.current.register({
           accountId: "GACCOUNT",
           authToken: "jwt",
-          signers: ["GSIGNER1"],
+          identities: IDENTITIES,
         }),
       ).rejects.toThrow(/serverUrl or hook homeDomain is required/);
     });
   });
 
-  it("recovers an account and returns the signed transaction", async () => {
+  it("recovers an account and returns the signature", async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
-      jsonResponse({ transaction: "signed-xdr" }),
+      jsonResponse({ signature: "SIG", network_passphrase: "Test SDF" }),
     );
 
     const { result } = renderHook(() =>
@@ -108,11 +112,13 @@ describe("useSep30Recovery (#1227)", () => {
     await act(async () => {
       response = await result.current.recover({
         accountId: "GACCOUNT",
-        recoveryToken: "token-123",
+        authToken: "token-123",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
       });
     });
 
-    expect(response).toEqual({ transaction: "signed-xdr" });
+    expect(response).toEqual({ signature: "SIG", network_passphrase: "Test SDF" });
     expect(result.current.loading).toBe(false);
   });
 
@@ -121,7 +127,7 @@ describe("useSep30Recovery (#1227)", () => {
       RECOVERY_SIGNER: "https://discovered.example.com",
     } as never);
     (global.fetch as jest.Mock).mockResolvedValue(
-      jsonResponse({ transaction: "signed-xdr" }),
+      jsonResponse({ signature: "SIG", network_passphrase: "Test SDF" }),
     );
 
     const { result } = renderHook(() =>
@@ -131,12 +137,14 @@ describe("useSep30Recovery (#1227)", () => {
     await act(async () => {
       await result.current.recover({
         accountId: "GACCOUNT",
-        recoveryToken: "token-123",
+        authToken: "token-123",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
       });
     });
 
     expect(global.fetch).toHaveBeenCalledWith(
-      "https://discovered.example.com/accounts/GACCOUNT/recover",
+      "https://discovered.example.com/accounts/GACCOUNT/sign/GSIGNING",
       expect.objectContaining({ method: "POST" }),
     );
   });
@@ -154,7 +162,9 @@ describe("useSep30Recovery (#1227)", () => {
       await expect(
         result.current.recover({
           accountId: "GACCOUNT",
-          recoveryToken: "bad-token",
+          authToken: "bad-token",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
         }),
       ).rejects.toThrow(/SEP-30 request failed \(400\)/);
     });
@@ -177,7 +187,7 @@ describe("useSep30Recovery (default template)", () => {
 
     (global.fetch as jest.Mock)
       .mockResolvedValueOnce(jsonResponse({}))
-      .mockResolvedValueOnce(jsonResponse({ transaction: "AAAA-signed-xdr" }));
+      .mockResolvedValueOnce(jsonResponse({ signature: "SIG", network_passphrase: "Test SDF" }));
 
     const { result } = renderHook(() => useDefaultSep30Recovery());
 
@@ -195,17 +205,17 @@ describe("useSep30Recovery (default template)", () => {
       await result.current.register({
         accountId: "GACCOUNT",
         authToken: "sep10-jwt",
-        signers: ["GSIGNER1", "GSIGNER2"],
+        identities: IDENTITIES,
         serverUrl: discovered!.serverUrl,
       });
     });
 
     expect(global.fetch).toHaveBeenNthCalledWith(
       1,
-      "https://recovery.example.com/accounts/GACCOUNT/signers",
+      "https://recovery.example.com/accounts/GACCOUNT",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ signers: ["GSIGNER1", "GSIGNER2"] }),
+        body: JSON.stringify({ identities: IDENTITIES }),
       }),
     );
 
@@ -214,24 +224,26 @@ describe("useSep30Recovery (default template)", () => {
     expect(registerHeaders.get("Authorization")).toBe("Bearer sep10-jwt");
     expect(registerHeaders.get("Content-Type")).toBe("application/json");
 
-    let recoveryResponse: { transaction: string } | undefined;
+    let recoveryResponse: { signature: string } | undefined;
     await act(async () => {
       recoveryResponse = await result.current.recover({
         accountId: "GACCOUNT",
-        recoveryToken: "recovery-token-abc",
+        authToken: "recovery-token-abc",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
         serverUrl: discovered!.serverUrl,
       });
     });
 
     expect(global.fetch).toHaveBeenNthCalledWith(
       2,
-      "https://recovery.example.com/accounts/GACCOUNT/recover",
+      "https://recovery.example.com/accounts/GACCOUNT/sign/GSIGNING",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ recovery_token: "recovery-token-abc" }),
+        body: JSON.stringify({ transaction: "XDR" }),
       }),
     );
-    expect(recoveryResponse).toEqual({ transaction: "AAAA-signed-xdr" });
+    expect(recoveryResponse).toEqual({ signature: "SIG", network_passphrase: "Test SDF" });
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
   });
@@ -250,7 +262,7 @@ describe("useSep30Recovery (default template)", () => {
       await result.current.register({
         accountId: "GACCOUNT",
         authToken: "jwt-1",
-        signers: ["GSIGNER1"],
+        identities: IDENTITIES,
       });
     });
 
@@ -258,7 +270,7 @@ describe("useSep30Recovery (default template)", () => {
       allowHttp: undefined,
     });
     expect(global.fetch).toHaveBeenCalledWith(
-      "https://discovered-reg.example.com/accounts/GACCOUNT/signers",
+      "https://discovered-reg.example.com/accounts/GACCOUNT",
       expect.objectContaining({ method: "POST" }),
     );
     expect(result.current.error).toBeNull();
@@ -275,13 +287,13 @@ describe("useSep30Recovery (default template)", () => {
       await result.current.register({
         accountId: "GACCOUNT",
         authToken: "jwt-1",
-        signers: ["GSIGNER1"],
+        identities: IDENTITIES,
         serverUrl: "https://override.example.com",
       });
     });
 
     expect(global.fetch).toHaveBeenCalledWith(
-      "https://override.example.com/accounts/GACCOUNT/signers",
+      "https://override.example.com/accounts/GACCOUNT",
       expect.objectContaining({ method: "POST" }),
     );
   });
@@ -293,7 +305,9 @@ describe("useSep30Recovery (default template)", () => {
       await expect(
         result.current.recover({
           accountId: "GACCOUNT",
-          recoveryToken: "token-123",
+          authToken: "token-123",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
         }),
       ).rejects.toThrow(/serverUrl or hook homeDomain is required/);
     });
@@ -316,7 +330,7 @@ describe("useSep30Recovery (default template)", () => {
       pending = result.current.register({
         accountId: "GACCOUNT",
         authToken: "jwt",
-        signers: ["GSIGNER1"],
+        identities: IDENTITIES,
       });
     });
 
@@ -334,7 +348,7 @@ describe("useSep30Recovery (default template)", () => {
   it("surfaces registration errors and clears error on a subsequent successful call", async () => {
     (global.fetch as jest.Mock)
       .mockResolvedValueOnce(jsonResponse({ error: "unauthorized" }, 401))
-      .mockResolvedValueOnce(jsonResponse({ transaction: "recovered-xdr" }));
+      .mockResolvedValueOnce(jsonResponse({ signature: "SIG", network_passphrase: "Test SDF" }));
 
     const { result } = renderHook(() =>
       useDefaultSep30Recovery({ serverUrl: "https://recovery.example.com" }),
@@ -345,7 +359,7 @@ describe("useSep30Recovery (default template)", () => {
         result.current.register({
           accountId: "GACCOUNT",
           authToken: "bad-jwt",
-          signers: ["GSIGNER1"],
+          identities: IDENTITIES,
         }),
       ).rejects.toThrow(/SEP-30 request failed \(401\)/);
     });
@@ -356,9 +370,11 @@ describe("useSep30Recovery (default template)", () => {
     await act(async () => {
       const res = await result.current.recover({
         accountId: "GACCOUNT",
-        recoveryToken: "valid-token",
+        authToken: "valid-token",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
       });
-      expect(res).toEqual({ transaction: "recovered-xdr" });
+      expect(res).toEqual({ signature: "SIG", network_passphrase: "Test SDF" });
     });
 
     expect(result.current.error).toBeNull();

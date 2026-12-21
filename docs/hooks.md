@@ -1541,7 +1541,7 @@ function Deposit({ jwt, account }: { jwt: string; account: string }) {
 
 ### `useSep30Recovery(options?)`
 
-Discovers a SEP-30 recovery server from a domain's `stellar.toml`, registers recovery signers, and requests a signed recovery transaction.
+Discovers a SEP-30 recovery server from a domain's `stellar.toml`, registers recovery identities, and requests a recovery signature.
 
 **Signature:**
 ```typescript
@@ -1552,37 +1552,40 @@ function useSep30Recovery(opts?: UseSep30RecoveryOptions): UseSep30RecoveryRetur
 - `opts.homeDomain` (string, optional): Domain used to discover `RECOVERY_SIGNER` from `stellar.toml` when no server URL is provided.
 - `opts.serverUrl` (string, optional): Default recovery server URL; per-call `serverUrl` values override it.
 - `discover(homeDomain)`: Resolves the domain's recovery server and optional advertised signing key.
-- `register({ accountId, authToken, signers, serverUrl? })`: Registers G-address recovery signers. `authToken` is the authorization token for the request.
-- `recover({ accountId, recoveryToken, serverUrl? })`: Requests a signed recovery transaction using recovery material from the recovery server.
+- `register({ accountId, authToken, identities, serverUrl? })`: Registers recovery identities (`POST /accounts/{address}`). Each identity is `{ role, auth_methods: [{ type, value }] }`; `authToken` is a SEP-10 / SEP-45 JWT.
+- `recover({ accountId, authToken, signingAddress, transaction, serverUrl? })`: Asks the server to sign `transaction` (`POST /accounts/{address}/sign/{signingAddress}`). `authToken` comes from authenticating as one of the registered identities.
 
 **Returns:**
 - `discover(homeDomain)`: Resolves `{ serverUrl, signingKey? }`.
 - `register(params)`: Resolves `void` on success.
-- `recover(params)`: Resolves `{ transaction: string }`.
+- `recover(params)`: Resolves `{ signature: string, network_passphrase: string }`.
 - `loading` (boolean), `error` (`Error | null`).
 
 **Example:**
 ```tsx
 import { useSep30Recovery } from '@/hooks/useSep30Recovery';
 
-function Recovery({ homeDomain, accountId, authToken, signers }: {
+function Recovery({ homeDomain, accountId, identityToken, signingAddress, transaction }: {
   homeDomain: string;
   accountId: string;
-  authToken: string;
-  signers: string[];
+  identityToken: string;
+  signingAddress: string;
+  transaction: string;
 }) {
-  const { discover, register, recover, loading, error } =
-    useSep30Recovery({ homeDomain });
+  const { recover, loading, error } = useSep30Recovery({ homeDomain });
 
-  async function beginRecovery(recoveryToken: string) {
-    const server = await discover(homeDomain);
-    await register({ accountId, authToken, signers, serverUrl: server.serverUrl });
-    const result = await recover({ accountId, recoveryToken, serverUrl: server.serverUrl });
-    // Review and submit the returned signed recovery transaction.
-    console.log(result.transaction);
+  async function beginRecovery() {
+    const result = await recover({
+      accountId,
+      authToken: identityToken,
+      signingAddress,
+      transaction,
+    });
+    // Attach the signature to the transaction, then submit it.
+    console.log(result.signature);
   }
 
-  return <button disabled={loading} onClick={() => beginRecovery('recovery-token')}>
+  return <button disabled={loading} onClick={beginRecovery}>
     {error?.message ?? 'Recover account'}
   </button>;
 }
