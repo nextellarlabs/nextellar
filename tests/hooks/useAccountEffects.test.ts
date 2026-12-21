@@ -216,7 +216,7 @@ describe("useAccountEffects (Template Hook)", () => {
     );
     await flush();
 
-    expect(result.current.streaming).toBe(true);
+    expect(result.current.streaming).toBe(false);
     expect(mockEffectsStream).toHaveBeenCalled();
 
     mockEffectsCall.mockResolvedValueOnce({ records: makeEffectPage(10, 2) });
@@ -224,6 +224,8 @@ describe("useAccountEffects (Template Hook)", () => {
       streamHandlers.onmessage?.();
     });
     await flush();
+
+    expect(result.current.streaming).toBe(true);
 
     expect(result.current.effects).toHaveLength(2);
     expect(result.current.effects[0].id).toBe("eff-10");

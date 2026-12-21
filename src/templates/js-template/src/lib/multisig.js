@@ -24,12 +24,14 @@
  */
 
 import {
+    BASE_FEE,
     FeeBumpTransaction,
     Keypair,
     StrKey,
     TransactionBuilder,
     hash,
 } from '@stellar/stellar-sdk';
+import { resolveBaseFee } from './horizon-fees';
 
 // ── Thresholds ─────────────────────────────────────────────────────────────────
 
@@ -157,7 +159,7 @@ export function evaluateSignatures(tx, account, level = thresholdLevelForTransac
  * @returns {import('@stellar/stellar-sdk').Transaction}
  */
 export function buildMultisigTransaction(params) {
-    const { source, operations, networkPassphrase, fee = '100', timeoutSeconds = 3600, memo } = params;
+    const { source, operations, networkPassphrase, fee = BASE_FEE, timeoutSeconds = 3600, memo } = params;
     if (!operations.length) {
         throw new MultisigError('buildMultisigTransaction: at least one operation is required.');
     }
@@ -165,6 +167,16 @@ export function buildMultisigTransaction(params) {
     operations.forEach((op) => builder.addOperation(op));
     if (memo) builder.addMemo(memo);
     return builder.setTimeout(timeoutSeconds).build();
+}
+
+export async function buildMultisigTransactionWithFeeStats(params) {
+    const { server, fee, feePercentile, maxFeeStroops, ...rest } = params;
+    const resolvedFee = await resolveBaseFee(server, {
+        fee,
+        percentile: feePercentile,
+        maxFeeStroops,
+    });
+    return buildMultisigTransaction({ ...rest, fee: resolvedFee });
 }
 
 export class MultisigError extends Error {
