@@ -12,11 +12,15 @@ import { useNetworkPaused } from '../contexts/NetworkStatusContext';
  * Balance interface matching Stellar Horizon API format
  */
 export type Balance = {
-  asset_type: string;         // e.g., 'native' or 'credit_alphanum4'
+  asset_type: string;         // e.g., 'native', 'credit_alphanum4', 'liquidity_pool_shares'
   asset_code?: string;
   asset_issuer?: string;
   balance: string;
   limit?: string;
+  buying_liabilities?: string;
+  selling_liabilities?: string;
+  liquidity_pool_id?: string;
+  pool_assets?: string[];
 };
 
 /**
@@ -34,6 +38,7 @@ export interface UseStellarBalancesOptions {
  */
 export interface StellarBalancesState {
   balances: Balance[];
+  reserveXlm?: string;
   loading: boolean;
   error?: Error | null;
   refresh: () => Promise<void>;
@@ -112,6 +117,7 @@ export function useStellarBalances(
   
   // State management
   const [balances, setBalances] = useState<Balance[]>([]);
+  const [reserveXlm, setReserveXlm] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   
@@ -172,14 +178,69 @@ export function useStellarBalances(
         throw new Error('Invalid account structure received from Horizon');
       }
       
+      // Compute base reserve requirement when account subentry metadata is provided
+      const accountMeta = account as unknown as {
+        subentry_count?: number;
+        num_sponsoring?: number;
+        num_sponsored?: number;
+      };
+      if (typeof accountMeta.subentry_count === 'number') {
+        const sponsoring = typeof accountMeta.num_sponsoring === 'number' ? accountMeta.num_sponsoring : 0;
+        const sponsored = typeof accountMeta.num_sponsored === 'number' ? accountMeta.num_sponsored : 0;
+        const entries = Math.max(2, 2 + accountMeta.subentry_count + sponsoring - sponsored);
+        setReserveXlm((entries * 0.5).toFixed(7));
+      } else {
+        setReserveXlm(undefined);
+      }
+
+      // Resolve liquidity pool asset symbols when the SDK supports liquidityPools()
+      const serverWithPools = serverRef.current as unknown as {
+        liquidityPools?: () => {
+          liquidityPoolId: (id: string) => {
+            call: () => Promise<{ reserves?: Array<{ asset: string }> }>;
+          };
+        };
+      };
+
+      const resolvePoolAssets = async (poolId: string): Promise<string[] | undefined> => {
+        if (typeof serverWithPools.liquidityPools !== 'function') return undefined;
+        try {
+          const pool = await serverWithPools.liquidityPools().liquidityPoolId(poolId).call();
+          if (!pool || !Array.isArray(pool.reserves)) return undefined;
+          return pool.reserves.map((r) => (r.asset === 'native' ? 'XLM' : r.asset.split(':')[0] || r.asset));
+        } catch {
+          return undefined;
+        }
+      };
+
       // Map Horizon balance format to our Balance interface
-      const mappedBalances: Balance[] = account.balances.map((balance) => ({
-        asset_type: balance.asset_type,
-        asset_code: 'asset_code' in balance ? balance.asset_code : undefined,
-        asset_issuer: 'asset_issuer' in balance ? balance.asset_issuer : undefined,
-        balance: balance.balance,
-        limit: 'limit' in balance ? balance.limit : undefined,
-      }));
+      const mappedBalances: Balance[] = await Promise.all(
+        account.balances.map(async (balance) => {
+          const raw = balance as unknown as {
+            buying_liabilities?: string;
+            selling_liabilities?: string;
+            liquidity_pool_id?: string;
+            pool_assets?: string[];
+          };
+          const poolId = 'liquidity_pool_id' in balance ? raw.liquidity_pool_id : undefined;
+          let poolAssets = Array.isArray(raw.pool_assets) ? raw.pool_assets : undefined;
+          if (balance.asset_type === 'liquidity_pool_shares' && poolId && !poolAssets) {
+            poolAssets = await resolvePoolAssets(poolId);
+          }
+
+          return {
+            asset_type: balance.asset_type,
+            asset_code: 'asset_code' in balance ? balance.asset_code : undefined,
+            asset_issuer: 'asset_issuer' in balance ? balance.asset_issuer : undefined,
+            balance: balance.balance,
+            limit: 'limit' in balance ? balance.limit : undefined,
+            buying_liabilities: 'buying_liabilities' in balance ? raw.buying_liabilities : undefined,
+            selling_liabilities: 'selling_liabilities' in balance ? raw.selling_liabilities : undefined,
+            liquidity_pool_id: poolId,
+            ...(poolAssets ? { pool_assets: poolAssets } : {}),
+          };
+        }),
+      );
 
       return mappedBalances;
     } catch (err: unknown) {
@@ -211,6 +272,7 @@ export function useStellarBalances(
     // If no public key, clear state and return
     if (!publicKey) {
       setBalances([]);
+      setReserveXlm(undefined);
       setLoading(false);
       setError(null);
       return;
@@ -270,6 +332,7 @@ export function useStellarBalances(
     
     if (!publicKey) {
       setBalances([]);
+      setReserveXlm(undefined);
       setLoading(false);
       setError(null);
       return;
@@ -316,6 +379,7 @@ export function useStellarBalances(
 
   return {
     balances,
+    reserveXlm,
     loading,
     error,
     refresh,
