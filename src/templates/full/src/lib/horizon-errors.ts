@@ -43,6 +43,10 @@ export type HorizonErrorContext = 'read' | 'build' | 'submit';
 export interface HorizonResultCodes {
   transaction?: string;
   operations?: string[];
+  inner_transaction?: {
+    transaction?: string;
+    operations?: string[];
+  };
 }
 
 export interface ClassifyHorizonErrorOptions {

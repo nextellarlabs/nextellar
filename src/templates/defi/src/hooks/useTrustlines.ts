@@ -12,6 +12,7 @@ import {
   Transaction
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
+import { decodeResultCodes } from '../lib/stellarResultCodes';
 
 /**
  * Trustline interface representing an account's ability to hold a specific issued asset
@@ -457,14 +458,14 @@ export function useTrustlines(
         raw: result
       };
     } catch (err: unknown) {
-      const errorObj = err as { response?: { status?: number; data?: { extras?: { result_codes?: { transaction?: string; operations?: string[] } } } }; message?: string };
+      const errorObj = err as { response?: { status?: number; data?: { extras?: { result_codes?: { transaction?: string; operations?: string[]; inner_transaction?: { transaction?: string; operations?: string[] } } } } }; message?: string };
       console.error('Change trust submission failed:', err);
       
       // Handle specific submission errors
       let errorMessage = 'Change trust transaction failed';
       if (errorObj?.response?.data?.extras?.result_codes) {
         const codes = errorObj.response.data.extras.result_codes;
-        errorMessage = `Transaction failed - ${codes.transaction || codes.operations?.join(', ') || 'Unknown error'}`;
+        errorMessage = decodeResultCodes(codes).reason;
       } else if (errorObj?.response?.status === 400) {
         errorMessage = 'Invalid transaction format or content';
       } else if (errorObj.response?.status && errorObj.response.status >= 500) {
