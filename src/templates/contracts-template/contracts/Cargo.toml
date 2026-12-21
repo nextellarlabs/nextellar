@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "hello_world",
+    "counter",
     "token",
     "escrow"
 ]

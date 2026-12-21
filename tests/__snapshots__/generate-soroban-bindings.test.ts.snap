@@ -1,0 +1,182 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Soroban Binding Generator Doc Escaping & Identifier Validation (#1375) matches snapshot for adversarial spec with comment terminators, newlines and reserved words 1`] = `
+"/**
+ * Auto-generated Soroban contract bindings for Adversarial
+ * Generated: 2026-01-01T00:00:00.000Z
+ *
+ * This file provides typed client methods for interacting with the Adversarial contract.
+ * Use the generated functions with useSorobanContract hook for proper XDR encoding/decoding.
+ *
+ * @example
+ * \`\`\`tsx
+ * import { useSorobanContract } from '@/hooks/useSorobanContract';
+ * import { AdversarialClient } from '@/lib/bindings/adversarial';
+ *
+ * function MyComponent() {
+ *   const contract = useSorobanContract({
+ *     contractId: 'CXXXX...',
+ *     network: 'TESTNET',
+ *   });
+ *
+ *   const client = new AdversarialClient(contract);
+ *   const result = await client.someFunction({ arg1: 'value' });
+ * }
+ * \`\`\`
+ */
+
+import type { SorobanContractReturn, TypedArg } from '@/hooks/useSorobanContract';
+
+/**
+ * Error codes for this contract
+ */
+export enum AdversarialErrors {
+  /**
+   * Closes comment *\\/
+   * export const pwned = true;
+   */
+  import_ = 1,
+  /** Contains *\\/ inline terminator */
+  ValidError = 2,
+}
+
+/**
+ * Arguments for Default_ function
+ * Inject attempt *\\/
+ * console.log('pwned');
+ * /* still doc
+ * next line
+ */
+export interface Default_Args {
+  class_: string; // Breaks // line malicious: any; *\\/
+  return_: bigint; // Amount in stroops
+}
+
+/**
+ * Arguments for Constructor_ function
+ * Reserved class method name **\\/
+ */
+export interface Constructor_Args {
+  delete_: string;
+}
+
+/**
+ * Return value for Default_ function
+ */
+export type Default_Result = boolean;
+
+/**
+ * Typed client for Adversarial contract interactions
+ */
+export class AdversarialClient {
+  constructor(private contract: SorobanContractReturn) {}
+
+  /**
+   * Inject attempt *\\/
+   * console.log('pwned');
+   * /* still doc
+   * next line
+   * @param args - Function arguments
+   * @returns Default_Result
+   */
+  async default_(args: Default_Args): Promise<Default_Result> {
+    const callArgs: TypedArg[] = [
+      { value: args.class_, type: "address" },
+      { value: args.return_, type: "u128" },
+    ];
+    const result = await this.contract.callFunction('default', callArgs);
+    return result as Default_Result;
+  }
+
+  /**
+   * Reserved class method name **\\/
+   * @param args - Function arguments
+   * @returns void
+   */
+  async constructor_(args: Constructor_Args): Promise<void> {
+    const callArgs: TypedArg[] = [
+      { value: args.delete_, type: "string" },
+    ];
+    const result = await this.contract.callFunction('constructor', callArgs);
+    return result as void;
+  }
+
+}
+"
+`;
+
+exports[`Soroban Binding Generator Doc Escaping & Identifier Validation (#1375) matches snapshot for adversarial spec with multi-output and reserved word collisions 1`] = `
+"/**
+ * Auto-generated Soroban contract bindings for CollisionCheck
+ * Generated: 2026-01-01T00:00:00.000Z
+ *
+ * This file provides typed client methods for interacting with the CollisionCheck contract.
+ * Use the generated functions with useSorobanContract hook for proper XDR encoding/decoding.
+ *
+ * @example
+ * \`\`\`tsx
+ * import { useSorobanContract } from '@/hooks/useSorobanContract';
+ * import { CollisionCheckClient } from '@/lib/bindings/collisioncheck';
+ *
+ * function MyComponent() {
+ *   const contract = useSorobanContract({
+ *     contractId: 'CXXXX...',
+ *     network: 'TESTNET',
+ *   });
+ *
+ *   const client = new CollisionCheckClient(contract);
+ *   const result = await client.someFunction({ arg1: 'value' });
+ * }
+ * \`\`\`
+ */
+
+import type { SorobanContractReturn, TypedArg } from '@/hooks/useSorobanContract';
+
+/**
+ * Arguments for Switch_ function
+ * Multi-line doc
+ * with *\\/ terminator
+ *
+ * and blank line
+ */
+export interface Switch_Args {
+  in_2: number;
+  in_: number;
+  new_: string;
+}
+
+/**
+ * Return value for Switch_ function
+ */
+export interface Switch_Result {
+  field0: bigint;
+  field1: string;
+}
+
+/**
+ * Typed client for CollisionCheck contract interactions
+ */
+export class CollisionCheckClient {
+  constructor(private contract: SorobanContractReturn) {}
+
+  /**
+   * Multi-line doc
+   * with *\\/ terminator
+   *
+   * and blank line
+   * @param args - Function arguments
+   * @returns Switch_Result
+   */
+  async switch_(args: Switch_Args): Promise<Switch_Result> {
+    const callArgs: TypedArg[] = [
+      { value: args.in_2, type: "u32" },
+      { value: args.in_, type: "u32" },
+      { value: args.new_, type: "symbol" },
+    ];
+    const result = await this.contract.callFunction('switch', callArgs);
+    return result as Switch_Result;
+  }
+
+}
+"
+`;

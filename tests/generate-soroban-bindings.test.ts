@@ -1,6 +1,16 @@
+import { jest } from "@jest/globals";
 import { mkdirSync, rmSync, existsSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import {
+  generateBindings,
+  inferContractName,
+  parseArgs,
+  resolveContractName,
+  sanitizeDocString,
+  sanitizeIdentifier,
+  type ContractSpec,
+} from "../bin/generate-soroban-bindings.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -23,7 +33,7 @@ describe("Soroban Binding Generator", () => {
 
   describe("Type Conversion", () => {
     it("should convert Soroban u32 to TypeScript number", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getValue",
@@ -38,7 +48,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban u128 to TypeScript bigint", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getAmount",
@@ -53,7 +63,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban string to TypeScript string", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getName",
@@ -68,7 +78,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban bool to TypeScript boolean", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "isActive",
@@ -83,7 +93,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban address to TypeScript string", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getOwner",
@@ -98,7 +108,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban bytes to TypeScript Uint8Array", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getHash",
@@ -113,7 +123,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban vec<T> to TypeScript T[]", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getIds",
@@ -128,7 +138,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban vec<symbol> to TypeScript string[]", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getTags",
@@ -143,7 +153,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban option<T> to TypeScript T | undefined", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getOptional",
@@ -160,7 +170,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban map<K, V> to TypeScript Map<K, V>", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getMapping",
@@ -177,7 +187,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should convert Soroban result<T, E> to TypeScript union", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getResult",
@@ -194,7 +204,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle nested generics: vec<map<u32, u128>>", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getVecOfMaps",
@@ -211,7 +221,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle nested generics: map<u32, vec<u64>>", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getMapOfVecs",
@@ -228,7 +238,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle nested generics: result<map<u32, u128>, string>", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getComplexResult",
@@ -245,7 +255,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle deeply nested generics: vec<result<map<u32, u64>, string>>", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getDeepNested",
@@ -267,7 +277,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle option<vec<u32>>", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getOptionalVec",
@@ -284,7 +294,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle option<map<string, u64>>", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getOptionalMap",
@@ -301,7 +311,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle result with complex nested ok type", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "getComplexOk",
@@ -325,7 +335,7 @@ describe("Soroban Binding Generator", () => {
 
   describe("Function Binding Generation", () => {
     it("should generate client class with typed methods", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "transfer",
@@ -349,7 +359,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should generate arguments interface", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "approve",
@@ -370,7 +380,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle functions with no inputs", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "totalSupply",
@@ -386,7 +396,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should handle functions with no outputs", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "initialize",
@@ -403,7 +413,7 @@ describe("Soroban Binding Generator", () => {
 
   describe("Error Code Generation", () => {
     it("should generate error enum from spec", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [],
         errorCodes: [
           { code: 1, name: "InsufficientBalance", doc: "Not enough tokens" },
@@ -415,11 +425,11 @@ describe("Soroban Binding Generator", () => {
       expect(bindings).toContain("export enum TokenErrors");
       expect(bindings).toContain("InsufficientBalance = 1");
       expect(bindings).toContain("InvalidRecipient = 2");
-      expect(bindings).toContain("// Not enough tokens");
+      expect(bindings).toContain("/** Not enough tokens */");
     });
 
     it("should not generate error enum if not in spec", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [],
       };
 
@@ -430,7 +440,7 @@ describe("Soroban Binding Generator", () => {
 
   describe("XDR Type Hints", () => {
     it("should generate correct type hints for parameters", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "transfer",
@@ -449,7 +459,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should generate symbol type hints for symbol parameters", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "greet",
@@ -464,7 +474,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should generate vec type hint for vector parameters", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "processBatch",
@@ -479,7 +489,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should generate map type hint for map parameters", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "setMapping",
@@ -496,7 +506,7 @@ describe("Soroban Binding Generator", () => {
 
   describe("Documentation", () => {
     it("should include function documentation in generated code", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "transfer",
@@ -512,7 +522,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should include parameter documentation", () => {
-      const spec = {
+      const spec: ContractSpec = {
         functions: [
           {
             name: "approve",
@@ -529,7 +539,7 @@ describe("Soroban Binding Generator", () => {
     });
 
     it("should include generated timestamp in header", () => {
-      const spec = { functions: [] };
+      const spec: ContractSpec = { functions: [] };
       const bindings = generateBindings(spec);
       expect(bindings).toContain("Generated:");
       expect(bindings).toMatch(/\d{4}-\d{2}-\d{2}/);
@@ -538,196 +548,312 @@ describe("Soroban Binding Generator", () => {
 
   describe("Contract Name Handling", () => {
     it("should use custom contract name in class", () => {
-      const spec = { functions: [] };
+      const spec: ContractSpec = { functions: [] };
       const bindings = generateBindings(spec, "MyToken");
       expect(bindings).toContain("export class MyTokenClient");
     });
 
     it("should capitalize first letter of inferred name", () => {
-      const spec = { functions: [] };
+      const spec: ContractSpec = { functions: [] };
       const bindings = generateBindings(spec, "testContract");
       expect(bindings).toContain("export class TestContractClient");
     });
   });
+
+  describe("Doc Escaping & Identifier Validation (#1375)", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("escapes comment terminators and normalizes newlines in doc strings", () => {
+      expect(
+        sanitizeDocString("line1 */\r\nline2 **/\rline3\u2028line4\u2029end"),
+      ).toBe("line1 *\\/\nline2 **\\/\nline3\nline4\nend");
+    });
+
+    it("renames reserved words with a suffix and preserves valid identifiers", () => {
+      expect(sanitizeIdentifier("transfer", "function")).toBe("transfer");
+      expect(sanitizeIdentifier("from", "field")).toBe("from");
+      expect(sanitizeIdentifier("default", "function")).toBe("default_");
+      expect(sanitizeIdentifier("class", "field")).toBe("class_");
+      expect(sanitizeIdentifier("constructor", "function")).toBe(
+        "constructor_",
+      );
+      expect(sanitizeIdentifier("return", "field")).toBe("return_");
+    });
+
+    it("avoids collisions when renaming reserved words alongside suffixed names", () => {
+      const spec: ContractSpec = {
+        functions: [
+          {
+            name: "default",
+            inputs: [
+              { name: "class", type: "string" },
+              { name: "class_", type: "string" },
+            ],
+            outputs: [],
+          },
+          {
+            name: "default_",
+            inputs: [],
+            outputs: [],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(spec, "Safe");
+      expect(bindings).toContain("async default_2(args: Default_2Args)");
+      expect(bindings).toContain("async default_(): Promise<void>");
+      expect(bindings).toContain(
+        "this.contract.callFunction('default', callArgs)",
+      );
+      expect(bindings).toContain(
+        "this.contract.callFunction('default_', callArgs)",
+      );
+      expect(bindings).toContain("class_2: string;");
+      expect(bindings).toContain("class_: string;");
+      expect(bindings).toContain("value: args.class_2");
+      expect(bindings).toContain("value: args.class_");
+    });
+
+    it.each([
+      ["empty string", ""],
+      ["whitespace only", "   "],
+      ["leading digit", "123abc"],
+      ["digits only", "42"],
+      ["hyphenated", "foo-bar"],
+      ["space separated", "foo bar"],
+      ["code injection", "foo() { process.exit(1); }"],
+      ["semicolon injection", "x; eval('bad')"],
+      ["newline injection", "foo\nbar"],
+    ])(
+      "fails with a clear message on unsanitizable function name (%s)",
+      (_label, badName) => {
+        const spec: ContractSpec = {
+          functions: [{ name: badName, inputs: [], outputs: [] }],
+        };
+
+        expect(() => generateBindings(spec, "Vault")).toThrow(
+          /Invalid function name .* cannot be sanitized/,
+        );
+      },
+    );
+
+    it("fails with a clear message on unsanitizable field name", () => {
+      const spec: ContractSpec = {
+        functions: [
+          {
+            name: "transfer",
+            inputs: [{ name: "to; evil()", type: "address" }],
+            outputs: [],
+          },
+        ],
+      };
+
+      expect(() => generateBindings(spec, "Vault")).toThrow(
+        /Invalid field name .* cannot be sanitized/,
+      );
+    });
+
+    it("fails with a clear message on unsanitizable error code name or non-finite code", () => {
+      expect(() =>
+        generateBindings(
+          {
+            functions: [],
+            errorCodes: [{ code: 1, name: "bad name!" }],
+          },
+          "Vault",
+        ),
+      ).toThrow(/Invalid error name .* cannot be sanitized/);
+
+      expect(() =>
+        generateBindings(
+          {
+            functions: [],
+            errorCodes: [{ code: Number.NaN, name: "BadCode" }],
+          },
+          "Vault",
+        ),
+      ).toThrow(/Invalid error code/);
+    });
+
+    it("fails with a clear message on unsanitizable contract name", () => {
+      expect(() =>
+        generateBindings({ functions: [] }, "Vault; process.exit(1)"),
+      ).toThrow(/Invalid contract name .* cannot be sanitized/);
+    });
+
+    it("matches snapshot for adversarial spec with comment terminators, newlines and reserved words", () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+
+      const adversarialSpec: ContractSpec = {
+        errorCodes: [
+          {
+            code: 1,
+            name: "import",
+            doc: "Closes comment */\r\nexport const pwned = true;",
+          },
+          {
+            code: 2,
+            name: "ValidError",
+            doc: "Contains */ inline terminator",
+          },
+        ],
+        functions: [
+          {
+            name: "default",
+            doc: "Inject attempt */\r\nconsole.log('pwned');\r/* still doc\u2028next line",
+            inputs: [
+              {
+                name: "class",
+                type: "address",
+                doc: "Breaks // line\nmalicious: any; */",
+              },
+              {
+                name: "return",
+                type: "u128",
+                doc: "Amount\r\nin stroops",
+              },
+            ],
+            outputs: [{ name: "ok", type: "bool" }],
+          },
+          {
+            name: "constructor",
+            doc: "Reserved class method name **/",
+            inputs: [{ name: "delete", type: "string" }],
+            outputs: [],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(adversarialSpec, "Adversarial");
+
+      expect(bindings).not.toContain("*/\nconsole.log");
+      expect(bindings).not.toContain("\r");
+      expect(bindings).toContain("async default_(args: Default_Args)");
+      expect(bindings).toContain(
+        "this.contract.callFunction('default', callArgs)",
+      );
+      expect(bindings).toContain("async constructor_(args: Constructor_Args)");
+      expect(bindings).toContain(
+        "this.contract.callFunction('constructor', callArgs)",
+      );
+      expect(bindings).toMatchSnapshot();
+    });
+
+    it("matches snapshot for adversarial spec with multi-output and reserved word collisions", () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+
+      const adversarialSpec: ContractSpec = {
+        functions: [
+          {
+            name: "switch",
+            doc: "Multi-line doc\nwith */ terminator\n\nand blank line",
+            inputs: [
+              { name: "in", type: "u32" },
+              { name: "in_", type: "u32" },
+              { name: "new", type: "symbol" },
+            ],
+            outputs: [
+              { name: "first", type: "u64" },
+              { name: "second", type: "string" },
+            ],
+          },
+        ],
+      };
+
+      const bindings = generateBindings(adversarialSpec, "CollisionCheck");
+      expect(bindings).toMatchSnapshot();
+    });
+  });
+
+  describe("inferContractName & Contract Name Resolution (#1376)", () => {
+    it.each([
+      ["contracts/hello_world/spec.json", "HelloWorld"],
+      ["/home/user/project/contracts/hello_world/spec.json", "HelloWorld"],
+      ["/abs/path/my_multi_word_contract/spec.json", "MyMultiWordContract"],
+      ["contracts/counter/spec.json", "Counter"],
+      ["contracts/hello_world/custom_abi.json", "HelloWorld"],
+    ])("infers PascalCase name from POSIX path %s -> %s", (input, expected) => {
+      expect(inferContractName(input)).toBe(expected);
+    });
+
+    it.each([
+      ["C:\\Users\\dev\\contracts\\hello_world\\spec.json", "HelloWorld"],
+      ["C:\\contracts\\token_v2\\spec.json", "TokenV2"],
+      ["contracts\\counter_2\\spec.json", "Counter2"],
+      ["\\\\server\\share\\escrow_vault\\spec.json", "EscrowVault"],
+      ["C:\\workspace/contracts\\pool_v3/spec.json", "PoolV3"],
+    ])(
+      "infers PascalCase name from Windows and mixed paths %s -> %s",
+      (input, expected) => {
+        expect(inferContractName(input)).toBe(expected);
+      },
+    );
+
+    it.each([
+      ["contracts/erc20_token/spec.json", "Erc20Token"],
+      ["contracts/v2_vault/spec.json", "V2Vault"],
+      ["contracts/hello_2_world/spec.json", "Hello2World"],
+      ["contracts/token2026/spec.json", "Token2026"],
+      ["contracts/123_my_contract/spec.json", "MyContract"],
+      ["contracts/42token/spec.json", "Token"],
+      ["contracts/___hello_world/spec.json", "HelloWorld"],
+      ["contracts/---dex-swap-2/spec.json", "DexSwap2"],
+    ])(
+      "preserves digits and strips invalid leading characters for %s -> %s",
+      (input, expected) => {
+        expect(inferContractName(input)).toBe(expected);
+      },
+    );
+
+    it.each([
+      "",
+      "spec.json",
+      "/spec.json",
+      "C:\\spec.json",
+      "contracts/12345/spec.json",
+      "contracts/___/spec.json",
+    ])(
+      "falls back to Contract when parent directory cannot produce a name (%s)",
+      (input) => {
+        expect(inferContractName(input)).toBe("Contract");
+      },
+    );
+
+    it("keeps explicit contract name taking precedence over inferred path", () => {
+      expect(
+        resolveContractName("contracts/hello_world/spec.json", "CustomName"),
+      ).toBe("CustomName");
+      expect(
+        resolveContractName(
+          "C:\\contracts\\token_v2\\spec.json",
+          "ExplicitToken",
+        ),
+      ).toBe("ExplicitToken");
+      expect(
+        resolveContractName("contracts/hello_world/spec.json", "   "),
+      ).toBe("HelloWorld");
+      expect(resolveContractName("contracts/hello_world/spec.json")).toBe(
+        "HelloWorld",
+      );
+    });
+
+    it("parses --name and --output CLI arguments", () => {
+      const parsed = parseArgs([
+        "contracts/hello_world/spec.json",
+        "--output",
+        "src/lib/bindings/Custom.ts",
+        "--name",
+        "ExplicitContract",
+      ]);
+
+      expect(parsed.contractName).toBe("ExplicitContract");
+      expect(parsed.outputPath).toMatch(
+        /src[\\/]lib[\\/]bindings[\\/]Custom\.ts$/,
+      );
+    });
+  });
 });
-
-// Helper function to simulate binding generation (in real tests, would import the actual function)
-function generateBindings(
-  spec: any,
-  contractName: string = "Contract",
-): string {
-  let code = `/**
- * Auto-generated Soroban contract bindings for ${contractName}
- * Generated: ${new Date().toISOString()}
- */
-
-import type { SorobanContractReturn, TypedArg } from '@/hooks/useSorobanContract';
-
-`;
-
-  if (spec.errorCodes && spec.errorCodes.length > 0) {
-    code += `export enum ${contractName}Errors {\n`;
-    for (const err of spec.errorCodes) {
-      code += `  // ${err.doc || "Error"}\n`;
-      code += `  ${err.name} = ${err.code},\n`;
-    }
-    code += `}\n\n`;
-  }
-
-  if (spec.functions.length > 0) {
-    for (const fn of spec.functions) {
-      const interfaceName = `${capitalizeFirst(fn.name)}Args`;
-      if (fn.doc) code += `// ${fn.doc}\n`;
-      code += `export interface ${interfaceName}`;
-
-      if (fn.inputs.length === 0) {
-        code += ` {}\n\n`;
-      } else {
-        code += ` {\n`;
-        for (const input of fn.inputs) {
-          code += `  ${input.name}: ${sorobanTypeToTs(input.type)};`;
-          if (input.doc) code += ` // ${input.doc}`;
-          code += `\n`;
-        }
-        code += `}\n\n`;
-      }
-    }
-  }
-
-  if (spec.functions.length > 0) {
-    for (const fn of spec.functions) {
-      if (fn.outputs.length > 0) {
-        const returnInterfaceName = `${capitalizeFirst(fn.name)}Result`;
-        if (fn.outputs.length === 1) {
-          code += `export type ${returnInterfaceName} = ${sorobanTypeToTs(fn.outputs[0].type)};\n\n`;
-        }
-      }
-    }
-  }
-
-  code += `export class ${capitalizeFirst(contractName)}Client {\n`;
-  code += `  constructor(private contract: SorobanContractReturn) {}\n\n`;
-
-  for (const fn of spec.functions) {
-    const argsInterface = `${capitalizeFirst(fn.name)}Args`;
-    const returnInterface =
-      fn.outputs.length > 0 ? `${capitalizeFirst(fn.name)}Result` : "void";
-    const hasArgs = fn.inputs.length > 0;
-
-    code += `  async ${fn.name}(${hasArgs ? `args: ${argsInterface}` : ""}): Promise<${returnInterface}> {\n`;
-    code += `    const callArgs: TypedArg[] = [\n`;
-    for (const input of fn.inputs) {
-      code += `      { value: args.${input.name}, type: ${sorobanTypeToHint(input.type)} },\n`;
-    }
-    code += `    ];\n`;
-    code += `    const result = await this.contract.callFunction('${fn.name}', callArgs);\n`;
-    code += `    return result as ${returnInterface};\n`;
-    code += `  }\n\n`;
-  }
-
-  code += `}\n`;
-  return code;
-}
-
-function splitGenericArgs(content: string): string[] {
-  const args: string[] = [];
-  let current = "";
-  let depth = 0;
-
-  for (let i = 0; i < content.length; i++) {
-    const char = content[i];
-    if (char === "<") {
-      depth++;
-      current += char;
-    } else if (char === ">") {
-      depth--;
-      current += char;
-    } else if (char === "," && depth === 0) {
-      args.push(current.trim());
-      current = "";
-    } else {
-      current += char;
-    }
-  }
-
-  if (current.trim()) {
-    args.push(current.trim());
-  }
-
-  return args;
-}
-
-function sorobanTypeToTs(sorobanType: string): string {
-  const typeMap: Record<string, string> = {
-    u32: "number",
-    i32: "number",
-    u64: "bigint",
-    i64: "bigint",
-    u128: "bigint",
-    i128: "bigint",
-    bool: "boolean",
-    string: "string",
-    symbol: "string",
-    address: "string",
-    bytes: "Uint8Array",
-    timepoint: "number",
-    duration: "number",
-  };
-
-  if (sorobanType.startsWith("vec<")) {
-    const inner = sorobanType.slice(4, -1);
-    return `${sorobanTypeToTs(inner)}[]`;
-  }
-  if (sorobanType.startsWith("map<")) {
-    const inner = sorobanType.slice(4, -1);
-    const parts = splitGenericArgs(inner);
-    if (parts.length === 2) {
-      const keyType = sorobanTypeToTs(parts[0]);
-      const valueType = sorobanTypeToTs(parts[1]);
-      return `Map<${keyType}, ${valueType}>`;
-    }
-    return "unknown";
-  }
-  if (sorobanType.startsWith("option<")) {
-    const inner = sorobanType.slice(7, -1);
-    return `${sorobanTypeToTs(inner)} | undefined`;
-  }
-  if (sorobanType.startsWith("result<")) {
-    const inner = sorobanType.slice(7, -1);
-    const parts = splitGenericArgs(inner);
-    const okType = sorobanTypeToTs(parts[0]);
-    const errType = parts[1] ? sorobanTypeToTs(parts[1]) : "string";
-    return `{ ok: ${okType} } | { err: ${errType} }`;
-  }
-
-  return typeMap[sorobanType] || "unknown";
-}
-
-function sorobanTypeToHint(sorobanType: string): string {
-  const hintMap: Record<string, string> = {
-    u32: '"u32"',
-    i32: '"i32"',
-    u64: '"u64"',
-    i64: '"i64"',
-    u128: '"u128"',
-    i128: '"i128"',
-    bool: '"bool"',
-    string: '"string"',
-    symbol: '"symbol"',
-    address: '"address"',
-    bytes: '"bytes"',
-  };
-
-  if (sorobanType.startsWith("vec<")) {
-    return '"vec"';
-  }
-  if (sorobanType.startsWith("map<")) {
-    return '"map"';
-  }
-
-  return hintMap[sorobanType] || '"unknown"';
-}
-
-function capitalizeFirst(str: string): string {
-  return str.charAt(0).toUpperCase() + str.slice(1);
-}

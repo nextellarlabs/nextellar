@@ -12,37 +12,202 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
-import { dirname, resolve } from "path";
+import { dirname, posix, resolve } from "path";
+import { fileURLToPath } from "url";
 
-interface ContractSpec {
+export interface ContractSpec {
   type?: string;
   functions: ContractFunction[];
   errorCodes?: ErrorCode[];
 }
 
-interface ContractFunction {
+export interface ContractFunction {
   name: string;
   inputs: Parameter[];
   outputs: Parameter[];
   doc?: string;
 }
 
-interface Parameter {
+export interface Parameter {
   name: string;
   type: string;
   doc?: string;
 }
 
-interface ErrorCode {
+export interface ErrorCode {
   code: number;
   name: string;
   doc?: string;
 }
 
-interface BindingGeneratorOptions {
+export interface BindingGeneratorOptions {
   specPath: string;
   outputPath: string;
   contractName?: string;
+}
+
+const TS_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * TypeScript/JavaScript reserved words and strict-mode / class-method
+ * identifiers that cannot be emitted unescaped in generated bindings.
+ */
+const TS_RESERVED_WORDS = new Set([
+  // ECMAScript reserved words
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "import",
+  "in",
+  "instanceof",
+  "new",
+  "null",
+  "return",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+  // Strict-mode & future reserved words
+  "await",
+  "implements",
+  "interface",
+  "let",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "static",
+  // Restricted in strict mode / invalid as async class method
+  "arguments",
+  "constructor",
+  "eval",
+]);
+
+/**
+ * Normalize line endings and escape JSDoc comment terminators so arbitrary
+ * spec doc strings cannot break out of generated comments or inject code.
+ */
+export function sanitizeDocString(doc: string): string {
+  return doc.replace(/\r\n?|\u2028|\u2029/g, "\n").replace(/\*\//g, "*\\/");
+}
+
+/**
+ * Sanitize a doc string for inclusion in a single-line `// ...` comment.
+ */
+function sanitizeInlineDoc(doc: string): string {
+  return sanitizeDocString(doc).replace(/\n+/g, " ").trim();
+}
+
+/**
+ * Render one or more doc lines inside a properly escaped JSDoc block.
+ */
+function formatJsDocBlock(lines: string[], indent = ""): string {
+  const expanded = lines.flatMap((line) =>
+    sanitizeDocString(line).split("\n"),
+  );
+  const body = expanded
+    .map((line) => (line.length > 0 ? `${indent} * ${line}` : `${indent} *`))
+    .join("\n");
+  return `${indent}/**\n${body}\n${indent} */\n`;
+}
+
+/**
+ * Validate a single identifier against the TypeScript identifier pattern and
+ * reserved words, renaming reserved words with a `_` suffix.
+ */
+export function sanitizeIdentifier(
+  rawName: string,
+  kind: "function" | "field" | "error" | "contract",
+  usedNames?: Set<string>,
+): string {
+  if (typeof rawName !== "string" || !TS_IDENTIFIER_RE.test(rawName)) {
+    throw new Error(
+      `Invalid ${kind} name ${JSON.stringify(rawName)}: must be a valid TypeScript identifier and cannot be sanitized`,
+    );
+  }
+
+  let candidate = TS_RESERVED_WORDS.has(rawName) ? `${rawName}_` : rawName;
+
+  if (usedNames) {
+    if (usedNames.has(candidate)) {
+      const base = candidate.endsWith("_") ? candidate : `${candidate}_`;
+      let suffix = 2;
+      while (usedNames.has(`${base}${suffix}`)) {
+        suffix++;
+      }
+      candidate = `${base}${suffix}`;
+    }
+    usedNames.add(candidate);
+  }
+
+  return candidate;
+}
+
+/**
+ * Validate and sanitize a list of identifiers within the same scope so
+ * reserved-word renames never collide with existing non-reserved names.
+ */
+function sanitizeScopedIdentifiers(
+  rawNames: string[],
+  kind: "function" | "field" | "error",
+): string[] {
+  const used = new Set<string>();
+  const nonReserved = new Set<string>();
+
+  for (const rawName of rawNames) {
+    if (typeof rawName !== "string" || !TS_IDENTIFIER_RE.test(rawName)) {
+      throw new Error(
+        `Invalid ${kind} name ${JSON.stringify(rawName)}: must be a valid TypeScript identifier and cannot be sanitized`,
+      );
+    }
+    if (!TS_RESERVED_WORDS.has(rawName)) {
+      nonReserved.add(rawName);
+    }
+  }
+
+  return rawNames.map((rawName) => {
+    const isReserved = TS_RESERVED_WORDS.has(rawName);
+    let candidate = isReserved ? `${rawName}_` : rawName;
+
+    if (used.has(candidate) || (isReserved && nonReserved.has(candidate))) {
+      const base = candidate.endsWith("_") ? candidate : `${candidate}_`;
+      let suffix = 2;
+      while (
+        used.has(`${base}${suffix}`) ||
+        nonReserved.has(`${base}${suffix}`)
+      ) {
+        suffix++;
+      }
+      candidate = `${base}${suffix}`;
+    }
+
+    used.add(candidate);
+    return candidate;
+  });
 }
 
 /**
@@ -80,7 +245,7 @@ function splitGenericArgs(content: string): string[] {
 /**
  * Convert Soroban type to TypeScript type
  */
-function sorobanTypeToTs(sorobanType: string): string {
+export function sorobanTypeToTs(sorobanType: string): string {
   const typeMap: Record<string, string> = {
     u32: "number",
     i32: "number",
@@ -137,7 +302,7 @@ function sorobanTypeToTs(sorobanType: string): string {
 /**
  * Convert Soroban type to TypeScript type hint for useSorobanContract
  */
-function sorobanTypeToHint(sorobanType: string): string {
+export function sorobanTypeToHint(sorobanType: string): string {
   const hintMap: Record<string, string> = {
     u32: '"u32"',
     i32: '"i32"',
@@ -167,18 +332,19 @@ function sorobanTypeToHint(sorobanType: string): string {
 /**
  * Generate function argument interface
  */
-function generateFunctionArgs(fn: ContractFunction): string {
+function generateFunctionArgs(
+  fn: ContractFunction,
+  safeParamNames: string[],
+): string {
   if (fn.inputs.length === 0) {
     return "Record<string, never>";
   }
 
   const fields = fn.inputs
-    .map(
-      (param) =>
-        `  ${param.name}: ${sorobanTypeToTs(param.type)}; ${
-          param.doc ? `// ${param.doc}` : ""
-        }`,
-    )
+    .map((param, idx) => {
+      const comment = param.doc ? ` // ${sanitizeInlineDoc(param.doc)}` : "";
+      return `  ${safeParamNames[idx]}: ${sorobanTypeToTs(param.type)};${comment}`;
+    })
     .join("\n");
 
   return `{\n${fields}\n}`;
@@ -187,31 +353,45 @@ function generateFunctionArgs(fn: ContractFunction): string {
 /**
  * Generate TypeScript binding code
  */
-function generateBindings(
+export function generateBindings(
   spec: ContractSpec,
   contractName: string = "Contract",
 ): string {
+  const safeContractName = capitalizeFirst(
+    sanitizeIdentifier(contractName, "contract"),
+  );
   const timestamp = new Date().toISOString();
 
+  const safeFunctionNames = sanitizeScopedIdentifiers(
+    spec.functions.map((fn) => fn.name),
+    "function",
+  );
+  const safeParamNamesByFn = spec.functions.map((fn) =>
+    sanitizeScopedIdentifiers(
+      fn.inputs.map((param) => param.name),
+      "field",
+    ),
+  );
+
   let code = `/**
- * Auto-generated Soroban contract bindings for ${contractName}
+ * Auto-generated Soroban contract bindings for ${safeContractName}
  * Generated: ${timestamp}
- * 
- * This file provides typed client methods for interacting with the ${contractName} contract.
+ *
+ * This file provides typed client methods for interacting with the ${safeContractName} contract.
  * Use the generated functions with useSorobanContract hook for proper XDR encoding/decoding.
- * 
+ *
  * @example
  * \`\`\`tsx
  * import { useSorobanContract } from '@/hooks/useSorobanContract';
- * import { ${contractName}Client } from '@/lib/bindings/${contractName.toLowerCase()}';
- * 
+ * import { ${safeContractName}Client } from '@/lib/bindings/${safeContractName.toLowerCase()}';
+ *
  * function MyComponent() {
  *   const contract = useSorobanContract({
  *     contractId: 'CXXXX...',
  *     network: 'TESTNET',
  *   });
- * 
- *   const client = new ${contractName}Client(contract);
+ *
+ *   const client = new ${safeContractName}Client(contract);
  *   const result = await client.someFunction({ arg1: 'value' });
  * }
  * \`\`\`
@@ -223,45 +403,66 @@ import type { SorobanContractReturn, TypedArg } from '@/hooks/useSorobanContract
 
   // Generate error codes enum if present
   if (spec.errorCodes && spec.errorCodes.length > 0) {
+    const safeErrorNames = sanitizeScopedIdentifiers(
+      spec.errorCodes.map((err) => err.name),
+      "error",
+    );
+
     code += `/**
  * Error codes for this contract
  */
-export enum ${contractName}Errors {\n`;
-    for (const err of spec.errorCodes) {
-      code += `  /** ${err.doc || "Error"} */\n`;
-      code += `  ${err.name} = ${err.code},\n`;
+export enum ${safeContractName}Errors {\n`;
+    for (let i = 0; i < spec.errorCodes.length; i++) {
+      const err = spec.errorCodes[i];
+      if (typeof err.code !== "number" || !Number.isFinite(err.code)) {
+        throw new Error(
+          `Invalid error code for ${JSON.stringify(err.name)}: expected a finite number`,
+        );
+      }
+      const docText = sanitizeDocString(err.doc || "Error");
+      if (docText.includes("\n")) {
+        code += formatJsDocBlock([docText], "  ");
+      } else {
+        code += `  /** ${docText} */\n`;
+      }
+      code += `  ${safeErrorNames[i]} = ${err.code},\n`;
     }
     code += `}\n\n`;
   }
 
   // Generate function argument interfaces (only for functions that take args)
-  for (const fn of spec.functions) {
+  for (let i = 0; i < spec.functions.length; i++) {
+    const fn = spec.functions[i];
     if (fn.inputs.length === 0) {
       continue;
     }
 
-    const interfaceName = `${capitalizeFirst(fn.name)}Args`;
-    code += `/**
- * Arguments for ${capitalizeFirst(fn.name)} function\n`;
+    const safeFnName = safeFunctionNames[i];
+    const interfaceName = `${capitalizeFirst(safeFnName)}Args`;
+    const docLines = [`Arguments for ${capitalizeFirst(safeFnName)} function`];
     if (fn.doc) {
-      code += ` * ${fn.doc}\n`;
+      docLines.push(fn.doc);
     }
-    code += ` */\n`;
-    code += `export interface ${interfaceName} ${generateFunctionArgs(fn)}\n\n`;
+    code += formatJsDocBlock(docLines);
+    code += `export interface ${interfaceName} ${generateFunctionArgs(fn, safeParamNamesByFn[i])}\n\n`;
   }
 
   // Generate return type interfaces
-  for (const fn of spec.functions) {
+  for (let i = 0; i < spec.functions.length; i++) {
+    const fn = spec.functions[i];
     if (fn.outputs.length > 0) {
-      const returnInterfaceName = `${capitalizeFirst(fn.name)}Result`;
-      code += `/**
- * Return value for ${capitalizeFirst(fn.name)} function\n`;
-      code += ` */\n`;
+      const safeFnName = safeFunctionNames[i];
+      const returnInterfaceName = `${capitalizeFirst(safeFnName)}Result`;
+      code += formatJsDocBlock([
+        `Return value for ${capitalizeFirst(safeFnName)} function`,
+      ]);
       if (fn.outputs.length === 1) {
         code += `export type ${returnInterfaceName} = ${sorobanTypeToTs(fn.outputs[0].type)};\n\n`;
       } else {
         const fields = fn.outputs
-          .map((output, i) => `  field${i}: ${sorobanTypeToTs(output.type)};`)
+          .map(
+            (output, idx) => `  field${idx}: ${sorobanTypeToTs(output.type)};`,
+          )
           .join("\n");
         code += `export interface ${returnInterfaceName} {\n${fields}\n}\n\n`;
       }
@@ -270,28 +471,37 @@ export enum ${contractName}Errors {\n`;
 
   // Generate client class
   code += `/**
- * Typed client for ${contractName} contract interactions
+ * Typed client for ${safeContractName} contract interactions
  */
-export class ${contractName}Client {\n`;
+export class ${safeContractName}Client {\n`;
   code += `  constructor(private contract: SorobanContractReturn) {}\n\n`;
 
   // Generate typed methods
-  for (const fn of spec.functions) {
-    const argsInterface = `${capitalizeFirst(fn.name)}Args`;
+  for (let i = 0; i < spec.functions.length; i++) {
+    const fn = spec.functions[i];
+    const safeFnName = safeFunctionNames[i];
+    const safeParamNames = safeParamNamesByFn[i];
+    const argsInterface = `${capitalizeFirst(safeFnName)}Args`;
     const returnInterface =
-      fn.outputs.length > 0 ? `${capitalizeFirst(fn.name)}Result` : "void";
+      fn.outputs.length > 0 ? `${capitalizeFirst(safeFnName)}Result` : "void";
     const hasArgs = fn.inputs.length > 0;
 
-    code += `  /**\n   * ${fn.doc || `Call ${fn.name} function`}\n`;
-    code += `   * @param args - Function arguments\n`;
-    code += `   * @returns ${returnInterface}\n   */\n`;
+    code += formatJsDocBlock(
+      [
+        fn.doc || `Call ${safeFnName} function`,
+        "@param args - Function arguments",
+        `@returns ${returnInterface}`,
+      ],
+      "  ",
+    );
 
-    code += `  async ${fn.name}(${hasArgs ? `args: ${argsInterface}` : ""}): Promise<${returnInterface}> {\n`;
+    code += `  async ${safeFnName}(${hasArgs ? `args: ${argsInterface}` : ""}): Promise<${returnInterface}> {\n`;
     code += `    const callArgs: TypedArg[] = [\n`;
 
-    for (const input of fn.inputs) {
+    for (let j = 0; j < fn.inputs.length; j++) {
+      const input = fn.inputs[j];
       const hint = sorobanTypeToHint(input.type);
-      code += `      { value: args.${input.name}, type: ${hint} },\n`;
+      code += `      { value: args.${safeParamNames[j]}, type: ${hint} },\n`;
     }
 
     code += `    ];\n`;
@@ -313,10 +523,62 @@ function capitalizeFirst(str: string): string {
 }
 
 /**
+ * Infer contract name from spec file path by taking the parent directory's
+ * basename and converting snake_case / separator-delimited segments to
+ * PascalCase. Handles both POSIX and Windows paths, preserves digits, and
+ * strips invalid leading identifier characters.
+ */
+export function inferContractName(specPath: string): string {
+  if (!specPath || typeof specPath !== "string") {
+    return "Contract";
+  }
+
+  // Normalize Windows backslashes to forward slashes so Windows paths resolve
+  // identically on POSIX hosts as well as Windows.
+  const normalized = specPath.replace(/\\/g, "/").replace(/\/+$/, "");
+  const parentDir = posix.dirname(normalized);
+  if (!parentDir || parentDir === "." || parentDir === "/") {
+    return "Contract";
+  }
+
+  const dirName = posix.basename(parentDir);
+  if (!dirName || /^[A-Za-z]:$/.test(dirName)) {
+    return "Contract";
+  }
+
+  const segments = dirName
+    .split(/[^A-Za-z0-9]+/)
+    .filter((segment) => segment.length > 0);
+
+  const pascal = segments.map((segment) => capitalizeFirst(segment)).join("");
+
+  const cleaned = pascal.replace(/^[^A-Za-z_$]+/, "");
+  if (!cleaned) {
+    return "Contract";
+  }
+
+  return capitalizeFirst(cleaned);
+}
+
+/**
+ * Resolve the contract name, keeping an explicit `--name` argument taking
+ * precedence over path inference.
+ */
+export function resolveContractName(
+  specPath: string,
+  explicitName?: string,
+): string {
+  if (explicitName !== undefined && explicitName.trim().length > 0) {
+    return explicitName.trim();
+  }
+  return inferContractName(specPath);
+}
+
+/**
  * Parse command line arguments
  */
-function parseArgs(args: string[]): BindingGeneratorOptions {
-  if (args.length < 2) {
+export function parseArgs(args: string[]): BindingGeneratorOptions {
+  if (args.length < 1) {
     console.error(
       "Usage: generate-soroban-bindings <spec-file> [--output <path>] [--name <contractName>]",
     );
@@ -343,7 +605,7 @@ function parseArgs(args: string[]): BindingGeneratorOptions {
 /**
  * Main entry point
  */
-async function main() {
+export async function main() {
   try {
     const {
       specPath,
@@ -360,8 +622,8 @@ async function main() {
       throw new Error("Invalid spec: missing functions array");
     }
 
-    // Infer contract name from file path if not provided
-    const contractName = customName || inferContractName(specPath);
+    // Explicit contract name takes precedence over path inference
+    const contractName = resolveContractName(specPath, customName);
 
     // Generate bindings
     const bindings = generateBindings(spec, contractName);
@@ -388,15 +650,11 @@ async function main() {
   }
 }
 
-/**
- * Infer contract name from spec file path
- */
-function inferContractName(specPath: string): string {
-  const match = specPath.match(/\/([a-z_]+)\/spec\.json/);
-  if (match) {
-    return capitalizeFirst(match[1].replace(/_/g, ""));
-  }
-  return "Contract";
-}
+const isMainModule =
+  typeof process !== "undefined" &&
+  Boolean(process.argv[1]) &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-main();
+if (isMainModule) {
+  void main();
+}
