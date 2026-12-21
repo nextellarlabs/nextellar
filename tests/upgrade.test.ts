@@ -293,6 +293,20 @@ describe("upgrade", () => {
       true,
     );
   });
+
+  it("does not treat an unknown project version as a downgrade", async () => {
+    const dir = await makeProject({ overrides: {} });
+    await fs.outputJson(path.join(dir, ".nextellar/config.json"), {
+      template: "minimal",
+      nextellarVersion: "99.invalid",
+    });
+    process.chdir(dir);
+
+    await upgrade({ check: true });
+
+    expect(output()).not.toContain("older than this project");
+  });
+
   describe("legacy .nextellar/config.json migration (#907)", () => {
     const configFile = (dir: string) =>
       path.join(dir, ".nextellar/config.json");

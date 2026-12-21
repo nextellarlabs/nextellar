@@ -48,6 +48,7 @@ These variables configure the Nextellar CLI tool behavior and telemetry during p
 | Variable Name | Default Value | Description |
 |---|---|---|
 | `NEXTELLAR_TELEMETRY_DISABLED` | `0` | Opts out of anonymous CLI usage telemetry collection, and also suppresses the update-available notice. Accepts `1`, `true`, `yes`, or `on` (case-insensitive) as truthy; any other value, including `0`, `false`, `no`, and `off`, is treated as not set. |
+| `NEXTELLAR_TELEMETRY_ENDPOINT` | `https://nextellar.dev/api/telemetry` | Overrides the URL anonymous telemetry events are sent to. Accepts `https://` URLs, or `http://` only for the hosts `localhost` and `127.0.0.1`. Any other value (remote `http://`, other schemes, malformed URLs) is rejected: the event is skipped rather than sent, and a single warning is printed when `--verbose` is set. An empty value is treated as unset. See [telemetry.md](./telemetry.md#custom-endpoint-override). |
 | `NEXTELLAR_NO_UPDATE_NOTIFIER` | `0` | Suppresses only the "a new version of nextellar is available" notice, without affecting telemetry collection. Accepts the same truthy spellings as `NEXTELLAR_TELEMETRY_DISABLED` (`1`, `true`, `yes`, `on`, case-insensitive). |
 | `NEXTELLAR_VERBOSE_LOGS` | `0` | Set to `1` to enable detailed debug logging during contract code binding generation. |
 | `NEXTELLAR_TEMPLATE_CACHE_DIR` | `~/.nextellar/cache` | Local directory path where project templates are cached. |

@@ -23,8 +23,10 @@ const {
   trackScaffoldEvent,
   flushTelemetry,
   getTelemetryConfigPath,
+  resetTelemetryEndpointWarning,
   ALLOWED_PROPERTY_KEYS,
 } = await import("../src/lib/telemetry");
+const { setVerbose } = await import("../src/lib/verbose");
 
 const baseProperties = {
   template: "default" as const,
@@ -339,6 +341,116 @@ describe("telemetry (#945)", () => {
       );
     });
 
+    describe("override validation", () => {
+      let consoleErrorSpy: jest.SpiedFunction<typeof console.error>;
+
+      beforeEach(() => {
+        resetTelemetryEndpointWarning();
+        consoleErrorSpy = jest
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        consoleErrorSpy.mockRestore();
+        setVerbose(false);
+      });
+
+      async function track(endpoint: string, times = 1): Promise<void> {
+        process.env.NEXTELLAR_TELEMETRY_ENDPOINT = endpoint;
+        await setTelemetryEnabled(true);
+        for (let i = 0; i < times; i++) {
+          await trackScaffoldEvent(baseProperties);
+        }
+        await flushTelemetry();
+      }
+
+      it("sends to an https override", async () => {
+        await track("https://telemetry.example.com/events");
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect((mockFetch.mock.calls[0] as [string])[0]).toBe(
+          "https://telemetry.example.com/events",
+        );
+      });
+
+      it.each(["http://localhost:9999/t", "http://127.0.0.1:9999/t"])(
+        "sends to the http loopback override %s",
+        async (endpoint) => {
+          await track(endpoint);
+
+          expect(mockFetch).toHaveBeenCalledTimes(1);
+          expect((mockFetch.mock.calls[0] as [string])[0]).toBe(endpoint);
+        },
+      );
+
+      it.each([
+        "http://example.com/t",
+        "http://localhost.evil.com/t",
+        "http://127.0.0.1.evil.com/t",
+        "http://localhost@evil.com/t",
+        "http://[::1]:9999/t",
+      ])("skips sending to the http remote override %s", async (endpoint) => {
+        await track(endpoint);
+
+        expect(mockFetch).not.toHaveBeenCalled();
+      });
+
+      it.each(["not a url", "localhost:9999/t", "ftp://localhost/t", "   "])(
+        "skips sending to the malformed or unsupported override %j",
+        async (endpoint) => {
+          await track(endpoint);
+
+          expect(mockFetch).not.toHaveBeenCalled();
+        },
+      );
+
+      it("does not fall back to the default endpoint when an override is rejected", async () => {
+        await track("http://example.com/t");
+
+        expect(mockFetch).not.toHaveBeenCalledWith(
+          "https://nextellar.dev/api/telemetry",
+          expect.anything(),
+        );
+      });
+
+      it("prints a single warning in verbose mode across repeated rejected sends", async () => {
+        setVerbose(true);
+        await track("http://example.com/t", 3);
+
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          expect.stringContaining("NEXTELLAR_TELEMETRY_ENDPOINT"),
+        );
+      });
+
+      it("does not echo the rejected value in the warning", async () => {
+        setVerbose(true);
+        await track("http://user:secret@example.com/t");
+
+        expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+        expect(String(consoleErrorSpy.mock.calls[0][0])).not.toContain(
+          "secret",
+        );
+      });
+
+      it("prints no warning when verbose mode is off", async () => {
+        await track("http://example.com/t");
+
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+      });
+
+      it("prints no warning for an accepted override in verbose mode", async () => {
+        setVerbose(true);
+        await track("https://telemetry.example.com/events");
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+      });
+    });
+
     it("makes no request to a custom endpoint when disabled", async () => {
       process.env.NEXTELLAR_TELEMETRY_ENDPOINT =
         "http://localhost:9999/custom-telemetry";
@@ -421,6 +533,92 @@ describe("telemetry (#945)", () => {
     it("config path lives under the home directory as documented", () => {
       expect(getTelemetryConfigPath()).toContain(".nextellar");
       expect(getTelemetryConfigPath()).toContain("config.json");
+    });
+  });
+
+  describe("timer lifecycle", () => {
+    const TELEMETRY_TIMEOUT_MS = 3000;
+
+    beforeEach(() => {
+      // Fake only the timer/clock APIs so fs-extra's async I/O still works.
+      jest.useFakeTimers({
+        doNotFake: ["nextTick", "setImmediate", "queueMicrotask"],
+      });
+    });
+
+    afterEach(() => {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    });
+
+    it("flushTelemetry resolves without waiting out the timeout and leaves no timer behind when requests succeed", async () => {
+      await setTelemetryEnabled(true);
+      await trackScaffoldEvent(baseProperties);
+
+      const start = Date.now();
+      await flushTelemetry();
+      const elapsed = Date.now() - start;
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      // The fake clock was never advanced, so any wait on the race timer
+      // would have hung this test instead of resolving.
+      expect(elapsed).toBeLessThan(TELEMETRY_TIMEOUT_MS);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("clears the flush race timer when the request fails", async () => {
+      mockFetch.mockRejectedValue(new Error("network unreachable"));
+      await setTelemetryEnabled(true);
+      await trackScaffoldEvent(baseProperties);
+
+      await expect(flushTelemetry()).resolves.toBeUndefined();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each([
+      ["resolves", () => mockFetch.mockResolvedValue(new Response(null))],
+      ["rejects", () => mockFetch.mockRejectedValue(new Error("nope"))],
+    ])(
+      "clears the abort timer in postTelemetryEvent when fetch %s",
+      async (_label, arrange) => {
+        arrange();
+        await setTelemetryEnabled(true);
+        await trackScaffoldEvent(baseProperties);
+
+        // Let the in-flight request settle without calling flushTelemetry,
+        // so only the abort timer could still be pending.
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(jest.getTimerCount()).toBe(0);
+      },
+    );
+
+    it("keeps the bounded wait: flushTelemetry gives up after TELEMETRY_TIMEOUT_MS when a request hangs", async () => {
+      // Never settles on its own; only rejects once the abort timer fires.
+      mockFetch.mockImplementation(
+        (_url: unknown, init: unknown) =>
+          new Promise((_resolve, reject) => {
+            (init as RequestInit).signal?.addEventListener("abort", () =>
+              reject(new Error("aborted")),
+            );
+          }),
+      );
+      await setTelemetryEnabled(true);
+      await trackScaffoldEvent(baseProperties);
+
+      let settled = false;
+      const flushed = flushTelemetry().then(() => {
+        settled = true;
+      });
+
+      await jest.advanceTimersByTimeAsync(TELEMETRY_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await flushed;
+      expect(settled).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
     });
   });
 });

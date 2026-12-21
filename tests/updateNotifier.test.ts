@@ -28,6 +28,15 @@ describe("isNewerVersion (pure)", () => {
     expect(isNewerVersion("1.1", "1.1.1")).toBe(true);
     expect(isNewerVersion("1.1.0", "1.1")).toBe(false);
   });
+
+  it("detects the stable release after a prerelease", () => {
+    expect(isNewerVersion("1.2.0-beta.1", "1.2.0")).toBe(true);
+  });
+
+  it("does not notify for an unknown version", () => {
+    expect(isNewerVersion("unknown", "1.2.0")).toBe(false);
+    expect(isNewerVersion("1.2.0", "99.invalid")).toBe(false);
+  });
 });
 
 describe("maybeNotifyUpdate", () => {
