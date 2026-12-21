@@ -25,6 +25,7 @@
 
 import {
   Account,
+  BASE_FEE,
   FeeBumpTransaction,
   Keypair,
   Memo,
@@ -34,6 +35,11 @@ import {
   hash,
   xdr,
 } from "@stellar/stellar-sdk";
+import {
+  resolveBaseFee,
+  type FeePercentile,
+  type FeeStatsServerLike,
+} from "./horizon-fees";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -194,20 +200,56 @@ export interface BuildMultisigTransactionParams {
   source: Account;
   operations: xdr.Operation[];
   networkPassphrase: string;
-  /** Base fee per operation in stroops. Default "100". */
+  /** Base fee per operation in stroops. Default `BASE_FEE` ("100"). */
   fee?: string;
   /** Seconds until the transaction expires. Default 3600, which leaves time to collect signatures. */
   timeoutSeconds?: number;
   memo?: Memo;
 }
 
+export interface BuildMultisigTransactionWithFeeStatsParams
+  extends Omit<BuildMultisigTransactionParams, "fee"> {
+  /** Horizon server used to query `/fee_stats` when `fee` is not explicitly overridden. */
+  server?: FeeStatsServerLike | null;
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
+  fee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops (default `100_000`). */
+  maxFeeStroops?: number | string;
+}
+
 export function buildMultisigTransaction(params: BuildMultisigTransactionParams): Transaction {
-  const { source, operations, networkPassphrase, fee = "100", timeoutSeconds = 3600, memo } = params;
+  const {
+    source,
+    operations,
+    networkPassphrase,
+    fee = BASE_FEE,
+    timeoutSeconds = 3600,
+    memo,
+  } = params;
   if (!operations.length) throw new MultisigError("buildMultisigTransaction: at least one operation is required.");
   const builder = new TransactionBuilder(source, { fee, networkPassphrase });
   operations.forEach((op) => builder.addOperation(op));
   if (memo) builder.addMemo(memo);
   return builder.setTimeout(timeoutSeconds).build();
+}
+
+/**
+ * Async variant of {@link buildMultisigTransaction} that resolves a surge-aware
+ * base fee from Horizon's `/fee_stats` (with caching, percentile, cap, and
+ * explicit `fee` override support — #1400).
+ */
+export async function buildMultisigTransactionWithFeeStats(
+  params: BuildMultisigTransactionWithFeeStatsParams,
+): Promise<Transaction> {
+  const { server, fee, feePercentile, maxFeeStroops, ...rest } = params;
+  const resolvedFee = await resolveBaseFee(server, {
+    fee,
+    percentile: feePercentile,
+    maxFeeStroops,
+  });
+  return buildMultisigTransaction({ ...rest, fee: resolvedFee });
 }
 
 // ── Session ────────────────────────────────────────────────────────────────────

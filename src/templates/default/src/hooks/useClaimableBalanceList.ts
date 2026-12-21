@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BASE_FEE, Horizon, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
+import { Horizon, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
+import { resolveBaseFee } from '../lib/horizon-fees';
 import { useWallet, useWalletConfig } from '../contexts';
 
 /** Horizon serializes claim predicates with snake_case keys. */
@@ -145,8 +146,9 @@ export function useClaimableBalanceList(publicKey?: string | null, horizonUrl?: 
     try {
       const server = new Horizon.Server(url);
       const account = await server.loadAccount(publicKey);
+      const fee = await resolveBaseFee(server);
       const transaction = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase,
       }).addOperation(Operation.claimClaimableBalance({ balanceId })).setTimeout(30).build();
       const { signTransaction } = await import('../lib/stellar-wallet-kit');
