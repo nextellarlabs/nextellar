@@ -44,6 +44,7 @@ interface UpgradeOptions {
   interactive?: boolean;
   /** Injectable prompt handler; primarily for tests and custom UIs. */
   prompt?: UpgradePromptHandler;
+  forceOverwrite?: boolean;
 }
 
 /** One template file that differs from the local project (or is missing). */
@@ -54,6 +55,7 @@ interface UpgradeChange {
   status: "added" | "updated";
   source: string;
   isOverlay: boolean;
+  classification: "unchanged" | "safe" | "conflict";
 }
 
 /** A candidate file resolved from the base starter or an overlay layer. */
@@ -465,6 +467,9 @@ interface InteractiveUpgradeContext {
   nextellarDir: string;
   configPath: string;
   projectConfig: Record<string, unknown>;
+  templateHashes: Record<string, string>;
+  fileHashes: Record<string, string>;
+  forceOverwrite: boolean;
   templateName: string;
   currentVersion: string;
   cliVersion: string;
@@ -491,6 +496,8 @@ async function runInteractiveUpgrade(
     nextellarDir,
     configPath,
     projectConfig,
+    templateHashes,
+    fileHashes,
     templateName,
     currentVersion,
     cliVersion,
@@ -545,6 +552,7 @@ async function runInteractiveUpgrade(
   try {
     for (const change of changes) {
       const relPosix = toPosix(change.file);
+
       const templateBuf = await fs.readFile(change.templateFile);
       const templateHash = sha256Hex(templateBuf);
       const localExists = await fs.pathExists(change.projectFile);
@@ -592,6 +600,8 @@ async function runInteractiveUpgrade(
         }
         await fs.ensureDir(path.dirname(change.projectFile));
         await fs.copyFile(change.templateFile, change.projectFile);
+        templateHashes[relPosix] = templateHash;
+        fileHashes[relPosix] = templateHash;
         if (state.skipped[relPosix] !== undefined) {
           delete state.skipped[relPosix];
         }
@@ -636,6 +646,8 @@ async function runInteractiveUpgrade(
   if (changedSomething) {
     projectConfig.nextellarVersion = cliVersion;
     projectConfig.updatedAt = new Date().toISOString();
+    projectConfig.templateHashes = templateHashes;
+    projectConfig.fileHashes = fileHashes;
     await fs.writeJson(configPath, projectConfig, { spaces: 2 });
   }
   await ctx.persistMigration();
@@ -698,6 +710,18 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     fallbackCreatedAt: configStat.mtime.toISOString(),
   });
   const projectConfig: Record<string, unknown> = { ...migration.config };
+
+  const templateHashes = (
+    projectConfig.templateHashes &&
+    typeof projectConfig.templateHashes === "object"
+      ? projectConfig.templateHashes
+      : {}
+  ) as Record<string, string>;
+  const fileHashes = (
+    projectConfig.fileHashes && typeof projectConfig.fileHashes === "object"
+      ? projectConfig.fileHashes
+      : {}
+  ) as Record<string, string>;
   const templateName = String(projectConfig.template || "default");
   const currentVersion = String(projectConfig.nextellarVersion || "unknown");
   const persistMigration = async () => {
@@ -782,12 +806,26 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     }
     const targetRel = normalizeForLanguage(rel, language);
     const projectFile = path.join(cwd, "src", targetRel);
+    const templateHash = sha256Hex(await fs.readFile(templateFile));
+    const baselineTemplateHash = templateHashes[targetRel];
+    const baselineFileHash = fileHashes[targetRel];
+
+    // No upstream change since the last scaffold/upgrade: keep the local file.
+    if (
+      baselineTemplateHash === templateHash &&
+      (await fs.pathExists(projectFile))
+    ) {
+      unchangedCount++;
+      continue;
+    }
+
     if (!(await fs.pathExists(projectFile))) {
       changes.push({
         file: targetRel,
         projectFile,
         templateFile,
         status: "added",
+        classification: "safe",
         source,
         isOverlay,
       });
@@ -799,12 +837,19 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       fs.readFile(templateFile),
       fs.readFile(projectFile),
     ]);
+    // Projects scaffolded before baselines were recorded have no hash to
+    // compare against; they keep the previous backup-and-update behaviour.
+    const classification =
+      !baselineFileHash || sha256Hex(b) === baselineFileHash
+        ? "safe"
+        : "conflict";
     if (!a.equals(b)) {
       changes.push({
         file: targetRel,
         projectFile,
         templateFile,
         status: "updated",
+        classification,
         source,
         isOverlay,
       });
@@ -836,7 +881,6 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       }
     }
   }
-
   if (changes.length === 0 && Object.keys(pkgChanges).length === 0) {
     console.log(pc.green("✔️  No template updates to apply."));
     if (!opts.dryRun && !opts.check) await persistMigration();
@@ -889,6 +933,9 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       nextellarDir,
       configPath,
       projectConfig,
+      templateHashes,
+      fileHashes,
+      forceOverwrite: opts.forceOverwrite ?? false,
       templateName,
       currentVersion,
       cliVersion,
@@ -977,8 +1024,15 @@ export async function upgrade(opts: UpgradeOptions = {}) {
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   const backupDir = path.join(nextellarDir, "backups", ts);
   await fs.ensureDir(backupDir);
-
+  const appliedFiles: string[] = [];
   for (const c of changes) {
+    if (c.classification === "conflict" && !opts.forceOverwrite) {
+      console.log(
+        pc.yellow(`Skipped ${c.file} (local modifications detected)`),
+      );
+      continue;
+    }
+
     if (await fs.pathExists(c.projectFile)) {
       const relPath = path.relative(cwd, c.projectFile);
       const destBackup = path.join(backupDir, relPath);
@@ -987,11 +1041,16 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     }
     await fs.ensureDir(path.dirname(c.projectFile));
     await fs.copyFile(c.templateFile, c.projectFile);
+
+    templateHashes[c.file] = sha256Hex(await fs.readFile(c.templateFile));
+    fileHashes[c.file] = sha256Hex(await fs.readFile(c.projectFile));
+    appliedFiles.push(c.file);
     console.log(pc.green(`Updated ${c.file}`));
   }
 
   if (Object.keys(pkgChanges).length > 0) {
     const projPkg = await fs.readJson(projPkgPath);
+
     for (const [pkg, v] of Object.entries(pkgChanges)) {
       if (v.to) {
         if (projPkg.dependencies && pkg in projPkg.dependencies)
@@ -1001,17 +1060,22 @@ export async function upgrade(opts: UpgradeOptions = {}) {
         else if (!projPkg.dependencies) projPkg.dependencies = { [pkg]: v.to };
       }
     }
+
     // Backup package.json
     await fs.copyFile(projPkgPath, path.join(backupDir, "package.json"));
     await fs.writeJson(projPkgPath, projPkg, { spaces: 2 });
     console.log(pc.green("Updated package.json dependencies"));
   }
 
-  // Update config nextellarVersion (only reached when changes were actually applied)
-  // (also persists any legacy-config migration from above)
-  projectConfig.nextellarVersion = cliVersion;
-  projectConfig.updatedAt = new Date().toISOString();
+  if (appliedFiles.length > 0 || Object.keys(pkgChanges).length > 0) {
+    projectConfig.nextellarVersion = cliVersion;
+    projectConfig.updatedAt = new Date().toISOString();
+  }
+
+  projectConfig.templateHashes = templateHashes;
+  projectConfig.fileHashes = fileHashes;
   await fs.writeJson(configPath, projectConfig, { spaces: 2 });
+
   if (migration.migrated) {
     console.log(
       pc.green(
@@ -1024,7 +1088,7 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     template: templateName,
     fromVersion: currentVersion,
     toVersion: cliVersion,
-    filesChanged: changes.map((c) => c.file),
+    filesChanged: appliedFiles,
     packagesChanged: pkgChanges,
     backupDir: path.relative(cwd, backupDir),
   });
