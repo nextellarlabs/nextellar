@@ -8,21 +8,20 @@ Nextellar uses automated CI/CD workflows to continuously audit dependencies and 
 
 ### CI Workflows
 
-Three GitHub Actions workflows handle security:
+Five GitHub Actions workflows and configurations handle security:
 
 #### 1. **Dependency Audit** (`.github/workflows/audit.yml`)
 
 **When it runs:**
-- On every push to `main` and `develop`
-- On every pull request modifying `package.json`
+- On pushes to `main` and `develop` touching root `package.json` / `package-lock.json`, `src/templates/**/package.json` / `src/templates/**/package-lock.json`, or `.github/workflows/audit.yml`
+- On pull requests to `main` and `develop` touching root `package.json` / `package-lock.json` or `src/templates/**/package.json` / `src/templates/**/package-lock.json`
 - Daily at 2 AM UTC
 - Manual trigger via workflow dispatch
 
 **What it does:**
-- Runs `npm audit` with severity filtering
-- Checks for vulnerable transitive dependencies
-- Runs CodeQL static analysis
-- Comments on PRs with vulnerability summary
+- Runs `npm audit --omit=dev` across the root package and every template manifest in `src/templates/` (`node scripts/audit-all-packages.mjs`)
+- Checks transitive production dependencies and license compliance
+- Comments on PRs with total and per-package vulnerability counts
 - Uploads JSON reports as artifacts
 - Enforces severity gates (see below)
 
@@ -35,7 +34,18 @@ Three GitHub Actions workflows handle security:
 | **Moderate** | ⚠️ Allow merge, 30-day remediation | Warn |
 | **Low** | ℹ️ Log for tracking | Pass |
 
-#### 2. **Dependency Updates** (`.github/workflows/dependencies.yml`)
+#### 2. **CodeQL Analysis** (`.github/workflows/codeql.yml`)
+
+**When it runs:**
+- On pushes and pull requests to `main` and `develop` touching `bin/**`, `src/**`, `scripts/**`, `package.json`, `package-lock.json`, `tsconfig*.json`, `eslint.config.mjs`, or `.github/workflows/codeql.yml`
+- Weekly on Monday at 3 AM UTC
+- Manual trigger via workflow dispatch
+
+**What it does:**
+- Runs `npm ci` and `npm run build` (without `continue-on-error`) so broken builds fail fast
+- Runs GitHub CodeQL (`security-and-quality`) on source-only PRs as well as dependency changes
+
+#### 3. **Dependency Updates** (`.github/workflows/dependencies.yml`)
 
 **When it runs:**
 - On pull requests with dependency changes
@@ -43,7 +53,7 @@ Three GitHub Actions workflows handle security:
 - Adds comments with guidelines
 - Auto-merges security-related updates from Dependabot
 
-#### 3. **Dependabot Configuration** (`.github/dependabot.yml`)
+#### 4. **Dependabot Configuration** (`.github/dependabot.yml`)
 
 **Automated updates for:**
 - NPM dependencies (weekly, Monday 3 AM UTC)
@@ -52,7 +62,7 @@ Three GitHub Actions workflows handle security:
 - Security updates merged automatically
 - Manual review required for feature updates
 
-#### 4. **Secret Scanning** (`.github/workflows/secret-scanning.yml`)
+#### 5. **Secret Scanning** (`.github/workflows/secret-scanning.yml`)
 
 **When it runs:** every push to `main` and every pull request.
 
@@ -236,12 +246,14 @@ See [SECURITY.md](../SECURITY.md) for complete policy details including:
 
 ## CodeQL Analysis
 
-Static code analysis runs automatically to find:
+Static code analysis runs in its own workflow (`.github/workflows/codeql.yml`) whenever source paths (`bin/**`, `src/**`, `scripts/**`), TypeScript/ESLint build configs, or dependency manifests change on `main`/`develop` pushes and pull requests (plus weekly scheduled scans and `workflow_dispatch`) to find:
 - SQL injection vulnerabilities
 - Cross-site scripting (XSS)
 - Sensitive data leaks
 - Unsafe deserialization
 - And more
+
+The CodeQL workflow executes `npm run build` without `continue-on-error` so broken builds cannot silently produce incomplete static-analysis results.
 
 **Results visible at:** Settings > Code security > Code scanning
 
