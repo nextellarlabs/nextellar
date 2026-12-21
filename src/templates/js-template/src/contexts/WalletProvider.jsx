@@ -43,6 +43,7 @@ export function WalletProvider({
     const [publicKey, setPublicKey] = useState();
     const [walletName, setWalletName] = useState();
     const [balances, setBalances] = useState([]);
+    const [error, setError] = useState(null);
 
     // Load saved network on mount
     useEffect(() => {
@@ -75,6 +76,7 @@ export function WalletProvider({
      * Connect to a Stellar wallet using the modal interface
      */
     const connect = useCallback(async () => {
+        setError(null);
         try {
             // Get fresh kit instance (handles dynamic options)
             const walletNetwork = activeNetworkKey === 'mainnet' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET;
@@ -109,9 +111,10 @@ export function WalletProvider({
                 },
             });
         }
-        catch (error) {
-            console.error('Failed to connect wallet:', error);
-            throw error;
+        catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+            console.error('Failed to connect wallet:', err);
+            throw err;
         }
     }, [activeNetworkKey]);
 
@@ -119,8 +122,15 @@ export function WalletProvider({
      * Disconnect wallet and clear state
      */
     const disconnect = useCallback(async () => {
+        setError(null);
         try {
             await kit().disconnect();
+        }
+        catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+            console.error('Failed to disconnect wallet:', err);
+        }
+        finally {
             setConnected(false);
             setPublicKey(undefined);
             setWalletName(undefined);
@@ -129,9 +139,6 @@ export function WalletProvider({
             storage.remove('stellar_wallet_id');
             storage.remove('stellar_wallet_address');
             storage.remove('stellar_wallet_name');
-        }
-        catch (error) {
-            console.error('Failed to disconnect wallet:', error);
         }
     }, []);
 
@@ -285,6 +292,7 @@ export function WalletProvider({
         sendPayment: connected ? sendPayment : undefined,
         switchNetwork,
         activeNetworkKey,
+        error,
     };
 
     const configValue = {
