@@ -131,11 +131,21 @@ multisig.reset();
 Clears the loaded session, `status`, `xdr`, and `error`. Call `load()` again
 to start tracking a new transaction.
 
-## Limitation
+## Mixed-source, fee-bump, and signature-limit notes
 
-Only the transaction's source account's signers are evaluated. If an
-operation specifies a different `source` account, that account's own
-signers/thresholds are not checked by this hook — handle those separately.
+- **Mixed-source transactions**: `evaluateSignatures` and
+  `createMultisigSession` group operations by their effective source account
+  (`op.source ?? tx.source`) and evaluate each source's threshold independently
+  (exposed in `status.sourceStatuses`). Pass additional operation source
+  accounts via `accounts` (or pass an array to `evaluateSignatures`). If an
+  operation targets a source account whose record was not provided, that source
+  is reported with `missingAccount: true` and `thresholdMet` remains `false`.
+- **Fee-bump transactions**: `FeeBumpTransaction` envelopes are unwrapped so
+  threshold derivation, signature verification, and signature merging operate
+  consistently on the inner transaction's hash, operations, and signatures.
+- **Signature limit**: Stellar allows at most 20 signatures per transaction
+  envelope (`MAX_SIGNATURES`). Attempting to exceed 20 signatures via
+  `addSignedXdr`, `addSignature`, or `signWith` throws a `MultisigError`.
 
 ## Full example
 
