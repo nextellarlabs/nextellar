@@ -53,7 +53,9 @@ export function getSep10Config(
   const serverKeypair = Keypair.fromSecret(signingSeed);
   const webAuthDomain = env.SEP10_WEB_AUTH_DOMAIN?.trim() || homeDomain;
 
-  const isMainnet = env.NEXT_PUBLIC_NETWORK?.trim().toLowerCase() === "mainnet";
+  const normalizedNetwork = env.NEXT_PUBLIC_NETWORK?.trim().toLowerCase();
+  const isMainnet =
+    normalizedNetwork === "mainnet" || normalizedNetwork === "public";
   const networkPassphrase =
     env.SEP10_NETWORK_PASSPHRASE?.trim() ||
     (isMainnet ? Networks.PUBLIC : Networks.TESTNET);
