@@ -10,7 +10,7 @@ import {
   SUPPORT_FILES,
   type FeatureDef,
 } from "./features.js";
-import { detectPackageManager } from "./install.js";
+import { detectPackageManager, validatePackageManager } from "./install.js";
 import { printError } from "./feedback.js";
 import { recordAuditEvent } from "./audit-log.js";
 
@@ -174,7 +174,7 @@ async function installPackages(
   const pm = detectPackageManager(cwd, packageManager);
   const deduped = [...new Set(packages)];
 
-  // npm: npm install pkg1 pkg2 | yarn: yarn add pkg1 pkg2 | pnpm: pnpm add pkg1 pkg2
+  // npm: npm install pkg1 pkg2 | yarn: yarn add pkg1 pkg2 | pnpm: pnpm add pkg1 pkg2 | bun: bun add pkg1 pkg2
   let cmd: string;
   let args: string[];
   if (pm === "npm") {
@@ -183,6 +183,9 @@ async function installPackages(
   } else if (pm === "yarn") {
     cmd = "yarn";
     args = ["add", "--non-interactive", ...deduped];
+  } else if (pm === "bun") {
+    cmd = "bun";
+    args = ["add", ...deduped];
   } else {
     cmd = "pnpm";
     args = ["add", ...deduped];
@@ -335,7 +338,10 @@ export async function runAdd(
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const force = !!options.force;
   const skipInstall = !!options.skipInstall;
-  const packageManager = options.packageManager;
+  const packageManager =
+    options.packageManager !== undefined
+      ? validatePackageManager(options.packageManager)
+      : undefined;
   const dryRun = !!options.dryRun;
 
   const rawId = featureId.trim().toLowerCase();

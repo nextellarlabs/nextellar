@@ -207,4 +207,135 @@ describe("nextellar CLI", () => {
     // static template.
     expect(stdout).toMatch(/Contracts:\s+Yes/);
   }, 30000);
+
+  describe("--package-manager validation (#1345)", () => {
+    it.each([
+      ["npm", "npm"],
+      ["yarn", "yarn"],
+      ["pnpm", "pnpm"],
+      ["bun", "bun"],
+      ["  PNPM  ", "pnpm"],
+      ["Yarn", "yarn"],
+    ])(
+      "scaffold accepts %j and normalizes to %s",
+      async (flagValue, normalized) => {
+        const { exitCode, stdout } = await execa(
+          "node",
+          [
+            cli,
+            appName,
+            "--typescript",
+            "--defaults",
+            "--skip-install",
+            "--no-git",
+            "--no-telemetry",
+            "--package-manager",
+            flagValue,
+          ],
+          { cwd: __dirname, reject: false },
+        );
+        // eslint-disable-next-line no-control-regex
+        const cleanStdout = stdout.replace(/\u001b\[[0-9;]*m/g, "");
+        expect(exitCode).toBe(0);
+        expect(cleanStdout).toContain("Nextellar scaffold complete!");
+        expect(cleanStdout).toMatch(
+          new RegExp(`Package manager:\\s+${normalized}\\b`),
+        );
+        expect(await fs.pathExists(tmpDir)).toBe(true);
+      },
+      30000,
+    );
+
+    it.each(["pnmp", "deno", "", "   "])(
+      "scaffold rejects unsupported --package-manager %j without creating files",
+      async (invalid) => {
+        const { exitCode, stderr, stdout } = await execa(
+          "node",
+          [
+            cli,
+            appName,
+            "--typescript",
+            "--defaults",
+            "--skip-install",
+            "--no-git",
+            "--no-telemetry",
+            "--package-manager",
+            invalid,
+          ],
+          { cwd: __dirname, reject: false },
+        );
+        const combined = `${stdout}\n${stderr}`;
+        expect(exitCode).toBe(1);
+        expect(combined).toContain(`Unsupported package manager "${invalid}"`);
+        expect(combined).toContain("npm, yarn, pnpm, bun");
+        expect(await fs.pathExists(tmpDir)).toBe(false);
+      },
+      15000,
+    );
+
+    it.each(["npm", "yarn", "pnpm", "bun", "  PNPM  ", "Yarn"])(
+      "add accepts valid or mixed-case --package-manager %j",
+      async (flagValue) => {
+        await fs.ensureDir(tmpDir);
+        await fs.writeJson(path.join(tmpDir, "package.json"), {
+          name: "demo",
+          dependencies: { next: "16.1.2" },
+        });
+
+        const { exitCode } = await execa(
+          "node",
+          [
+            cli,
+            "add",
+            "wallet",
+            "--skip-install",
+            "--package-manager",
+            flagValue,
+          ],
+          { cwd: tmpDir, reject: false },
+        );
+        expect(exitCode).toBe(0);
+        expect(
+          await fs.pathExists(
+            path.join(tmpDir, "src/hooks/useStellarWallet.ts"),
+          ),
+        ).toBe(true);
+      },
+      20000,
+    );
+
+    it.each(["pnmp", "deno", "", "   "])(
+      "add rejects unsupported --package-manager %j without copying files",
+      async (invalid) => {
+        await fs.ensureDir(tmpDir);
+        await fs.writeJson(path.join(tmpDir, "package.json"), {
+          name: "demo",
+          dependencies: { next: "16.1.2" },
+        });
+
+        const { exitCode, stderr, stdout } = await execa(
+          "node",
+          [
+            cli,
+            "add",
+            "wallet",
+            "--skip-install",
+            "--package-manager",
+            invalid,
+          ],
+          { cwd: tmpDir, reject: false },
+        );
+        const combined = `${stdout}\n${stderr}`;
+        expect(exitCode).toBe(1);
+        expect(combined).toContain(`Unsupported package manager "${invalid}"`);
+        expect(combined).toContain("npm, yarn, pnpm, bun");
+        expect(
+          await fs.pathExists(
+            path.join(tmpDir, "src/hooks/useStellarWallet.ts"),
+          ),
+        ).toBe(false);
+      },
+      15000,
+    );
+  });
 });

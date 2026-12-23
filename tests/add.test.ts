@@ -89,6 +89,38 @@ describe("runAdd", () => {
         await read(templateFile("default", "hooks/useStellarWallet.ts")),
       );
     });
+
+    it.each(["npm", "yarn", "pnpm", "bun", "  PNPM  ", "Yarn", "\tBUN\n"])(
+      "accepts valid or mixed-case --package-manager %j",
+      async (pm) => {
+        const cwd = await makeProject();
+        const result = await runAdd("wallet", {
+          cwd,
+          skipInstall: true,
+          packageManager: pm,
+        });
+        expect(result.success).toBe(true);
+      },
+    );
+
+    it.each(["pnmp", "deno", "", "   "])(
+      "rejects unsupported --package-manager %j before writing files",
+      async (invalid) => {
+        const cwd = await makeProject();
+        await expect(
+          runAdd("wallet", {
+            cwd,
+            skipInstall: true,
+            packageManager: invalid,
+          }),
+        ).rejects.toThrow(
+          /Unsupported package manager .*Supported package managers: npm, yarn, pnpm, bun\./,
+        );
+        expect(
+          await fs.pathExists(path.join(cwd, "src/hooks/useStellarWallet.ts")),
+        ).toBe(false);
+      },
+    );
   });
 
   describe("template resolution", () => {

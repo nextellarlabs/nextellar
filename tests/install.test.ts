@@ -11,10 +11,12 @@ const mockExeca = jest.fn();
 jest.unstable_mockModule("execa", () => ({ execa: mockExeca }));
 
 const {
+  SUPPORTED_PACKAGE_MANAGERS,
   detectPackageManager,
   getInstallCommand,
   runInstall,
   networkErrorHint,
+  validatePackageManager,
 } = await import("../src/lib/install.js");
 
 describe("install utilities", () => {
@@ -22,12 +24,59 @@ describe("install utilities", () => {
     delete process.env.npm_config_user_agent;
   });
 
+  describe("validatePackageManager", () => {
+    it.each(SUPPORTED_PACKAGE_MANAGERS)(
+      "accepts supported package manager %s",
+      (pm) => {
+        expect(validatePackageManager(pm)).toBe(pm);
+      },
+    );
+
+    it.each([
+      ["NPM", "npm"],
+      ["  Yarn  ", "yarn"],
+      ["\tPnPm\n", "pnpm"],
+      [" BUN ", "bun"],
+    ])(
+      "normalizes case and surrounding whitespace (%j -> %s)",
+      (raw, expected) => {
+        expect(validatePackageManager(raw)).toBe(expected);
+      },
+    );
+
+    it.each(["pnmp", "deno", "pip", "", "   "])(
+      "throws a descriptive error for unsupported value %j",
+      (invalid) => {
+        expect(() => validatePackageManager(invalid)).toThrow(
+          `Unsupported package manager "${invalid}". Supported package managers: npm, yarn, pnpm, bun.`,
+        );
+      },
+    );
+  });
+
   describe("detectPackageManager", () => {
     it("returns explicit package manager when provided", () => {
+      expect(detectPackageManager("/test", "npm")).toBe("npm");
       expect(detectPackageManager("/test", "yarn")).toBe("yarn");
       expect(detectPackageManager("/test", "pnpm")).toBe("pnpm");
       expect(detectPackageManager("/test", "bun")).toBe("bun");
     });
+
+    it("normalizes mixed-case and whitespace-padded explicit package managers", () => {
+      expect(detectPackageManager("/test", "  PNPM  ")).toBe("pnpm");
+      expect(detectPackageManager("/test", "Yarn")).toBe("yarn");
+      expect(detectPackageManager("/test", "\tBUN\n")).toBe("bun");
+      expect(detectPackageManager("/test", " NPM ")).toBe("npm");
+    });
+
+    it.each(["pnmp", "deno", "", "   "])(
+      "rejects unsupported explicit package manager %j instead of casting it",
+      (invalid) => {
+        expect(() => detectPackageManager("/test", invalid)).toThrow(
+          /Unsupported package manager .*Supported package managers: npm, yarn, pnpm, bun\./,
+        );
+      },
+    );
 
     it("detects from npm_config_user_agent", () => {
       process.env.npm_config_user_agent = "yarn/1.22.0";
