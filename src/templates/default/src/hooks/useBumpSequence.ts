@@ -8,9 +8,9 @@ import {
   TransactionBuilder,
   Operation,
   Networks,
-  BASE_FEE,
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
+import { resolveBaseFee } from '../lib/horizon-fees';
 
 export interface UseBumpSequenceOptions {
   horizonUrl?: string;
@@ -132,8 +132,9 @@ export function useBumpSequence(
         throw new Error('Target sequence must be greater than current sequence');
       }
 
+      const fee = await resolveBaseFee(serverRef.current);
       const builder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: getNetworkPassphrase(),
       });
       builder.addOperation(Operation.bumpSequence({ bumpTo: target.toString() }));

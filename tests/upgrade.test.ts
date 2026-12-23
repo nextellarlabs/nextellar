@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import fs from "fs-extra";
 import os from "os";
+import { createHash } from "node:crypto";
 import path from "path";
 import { fileURLToPath } from "url";
 import { upgrade } from "../src/lib/upgrade.js";
@@ -58,12 +59,8 @@ describe("upgrade", () => {
     } = opts;
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nextellar-upgrade-"));
     tmpDirs.push(dir);
-
-    await fs.outputJson(path.join(dir, ".nextellar/config.json"), {
-      template,
-      nextellarVersion: "1.0.0",
-    });
-
+    const templateHashes: Record<string, string> = {};
+    const fileHashes: Record<string, string> = {};
     const tplPkg = await fs.readJson(
       path.join(TEMPLATES, template, "package.json"),
     );
@@ -75,9 +72,23 @@ describe("upgrade", () => {
 
     for (const rel of managed) {
       const dest = path.join(dir, "src", rel);
+      const source = templateFile(template, rel);
+      const contents = await fs.readFile(source);
+
+      templateHashes[rel] = createHash("sha256")
+        .update("previous template version")
+        .digest("hex");
+      fileHashes[rel] = createHash("sha256").update(contents).digest("hex");
+
       await fs.ensureDir(path.dirname(dest));
-      await fs.copyFile(templateFile(template, rel), dest);
+      await fs.copyFile(source, dest);
     }
+    await fs.outputJson(path.join(dir, ".nextellar/config.json"), {
+      template,
+      nextellarVersion: "1.0.0",
+      templateHashes,
+      fileHashes,
+    });
     for (const [rel, content] of Object.entries(overrides)) {
       await fs.outputFile(path.join(dir, rel), content);
     }
@@ -110,7 +121,6 @@ describe("upgrade", () => {
       /Not a Nextellar project/,
     );
   });
-
   it("resolves the template named in .nextellar/config.json", async () => {
     const minimal = await makeProject({ template: "minimal", managed: [] });
     process.chdir(minimal);
@@ -155,6 +165,14 @@ describe("upgrade", () => {
     });
     process.chdir(dir);
 
+    // Record the stale file as its original scaffolded version.
+    const configPath = path.join(dir, ".nextellar/config.json");
+    const config = await fs.readJson(configPath);
+    config.fileHashes["hooks/useStellarBalances.ts"] = createHash("sha256")
+      .update("// stale copy\n")
+      .digest("hex");
+    await fs.writeJson(configPath, config);
+
     await upgrade({ yes: true });
 
     const logged = output();
@@ -164,6 +182,7 @@ describe("upgrade", () => {
     expect(await read(path.join(dir, "src/hooks/useStellarBalances.ts"))).toBe(
       await read(templateFile("minimal", "hooks/useStellarBalances.ts")),
     );
+
     // The stale copy is backed up before being overwritten.
     const backups = await fs.readdir(path.join(dir, ".nextellar/backups"));
     expect(backups).toHaveLength(1);
@@ -178,7 +197,33 @@ describe("upgrade", () => {
       ),
     ).toBe("// stale copy\n");
   });
+  it("skips locally modified files by default", async () => {
+    const dir = await makeProject({
+      overrides: { "src/hooks/useStellarBalances.ts": "// my local changes\n" },
+    });
+    process.chdir(dir);
 
+    await upgrade({ yes: true });
+
+    expect(await read(path.join(dir, "src/hooks/useStellarBalances.ts"))).toBe(
+      "// my local changes\n",
+    );
+
+    expect(output()).toContain("local modifications detected");
+  });
+
+  it("overwrites locally modified files with --force-overwrite", async () => {
+    const dir = await makeProject({
+      overrides: { "src/hooks/useStellarBalances.ts": "// my local changes\n" },
+    });
+    process.chdir(dir);
+
+    await upgrade({ yes: true, forceOverwrite: true });
+
+    expect(await read(path.join(dir, "src/hooks/useStellarBalances.ts"))).toBe(
+      await read(templateFile("minimal", "hooks/useStellarBalances.ts")),
+    );
+  });
   it("only considers files under src/hooks and src/lib", async () => {
     const dir = await makeProject({
       overrides: { "src/hooks/useStellarBalances.ts": "// stale copy\n" },
@@ -221,7 +266,7 @@ describe("upgrade", () => {
     });
     process.chdir(dir);
 
-    await upgrade({ yes: true });
+    await upgrade({ yes: true, forceOverwrite: true });
 
     const config = await fs.readJson(path.join(dir, ".nextellar/config.json"));
     expect(config.template).toBe("minimal");
@@ -293,6 +338,20 @@ describe("upgrade", () => {
       true,
     );
   });
+
+  it("does not treat an unknown project version as a downgrade", async () => {
+    const dir = await makeProject({ overrides: {} });
+    await fs.outputJson(path.join(dir, ".nextellar/config.json"), {
+      template: "minimal",
+      nextellarVersion: "99.invalid",
+    });
+    process.chdir(dir);
+
+    await upgrade({ check: true });
+
+    expect(output()).not.toContain("older than this project");
+  });
+
   describe("legacy .nextellar/config.json migration (#907)", () => {
     const configFile = (dir: string) =>
       path.join(dir, ".nextellar/config.json");
@@ -314,7 +373,7 @@ describe("upgrade", () => {
       });
       process.chdir(dir);
 
-      await upgrade({ yes: true });
+      await upgrade({ yes: true, forceOverwrite: true });
 
       const config = await fs.readJson(configFile(dir));
       expect(config).toMatchObject({

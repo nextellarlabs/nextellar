@@ -436,7 +436,7 @@ describe("useTrustlines (real template hook)", () => {
 
       // Submission failures are returned, not thrown.
       expect(submission!.success).toBe(false);
-      expect(submission!.error).toContain("tx_failed");
+      expect(submission!.error).toMatch(/trustline limit is invalid/i);
     });
 
     it("rejects a malformed secret key", async () => {

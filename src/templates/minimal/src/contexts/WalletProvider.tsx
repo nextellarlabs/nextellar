@@ -8,7 +8,6 @@ import {
   Networks,
   Asset,
   Memo,
-  BASE_FEE
 } from '@stellar/stellar-sdk';
 // `ISupportedWallet`/`WalletNetwork` are only imported for their types below;
 // the runtime enum value is read off the lazily-loaded module at call sites
@@ -17,6 +16,11 @@ import {
 import type { ISupportedWallet, WalletNetwork } from "@creit.tech/stellar-wallets-kit";
 import { NETWORKS } from '../config/networks';
 import { storage } from '../lib/storage';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 // `@creit.tech/stellar-wallets-kit` pulls in every wallet connector module
 // (Freighter, Albedo, Lobstr, xBull, Hana). None of that is needed for the
@@ -45,6 +49,10 @@ export interface PaymentOptions {
   asset?: 'XLM' | { code: string; issuer: string };
   memo?: string;
   secret?: string;
+  fee?: number | string;
+  feePercentile?: FeePercentile;
+  maxFeeStroops?: number | string;
+  timeoutRecovery?: SubmitWithTimeoutOptions;
 }
 
 /**
@@ -237,8 +245,14 @@ export function WalletProvider({
         ? Asset.native()
         : new Asset(opts.asset.code, opts.asset.issuer);
 
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: opts.fee,
+        percentile: opts.feePercentile,
+        maxFeeStroops: opts.maxFeeStroops,
+      });
+
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: activeNetworkPassphrase,
       }).addOperation(
         Operation.payment({
@@ -271,7 +285,11 @@ export function WalletProvider({
       }
 
       const signedTransaction = TransactionBuilder.fromXDR(signedTxXdr, activeNetworkPassphrase);
-      const result = await serverRef.current.submitTransaction(signedTransaction);
+      const result = await submitTransactionWithTimeoutRecovery<Horizon.HorizonApi.SubmitTransactionResponse>(
+        serverRef.current,
+        signedTransaction,
+        opts.timeoutRecovery
+      );
 
       await refreshBalances();
       return result;

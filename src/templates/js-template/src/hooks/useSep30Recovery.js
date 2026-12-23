@@ -14,8 +14,8 @@ import {
  * @example
  * ```jsx
  * const recovery = useSep30Recovery({ homeDomain: 'example.com' });
- * await recovery.register({ accountId, authToken: jwt, signers: [recoverySignerKey] });
- * const { transaction } = await recovery.recover({ accountId, recoveryToken });
+ * await recovery.register({ accountId, authToken: jwt, identities: [{ role: 'owner', auth_methods: [{ type: 'email', value: email }] }] });
+ * const { signature } = await recovery.recover({ accountId, authToken: jwt, signingAddress, transaction });
  * ```
  */
 export function useSep30Recovery(opts = {}) {
@@ -53,7 +53,7 @@ export function useSep30Recovery(opts = {}) {
                 serverUrl: url,
                 accountId: params.accountId,
                 authToken: params.authToken,
-                signers: params.signers,
+                identities: params.identities,
             });
         }
         catch (err) {
@@ -78,7 +78,9 @@ export function useSep30Recovery(opts = {}) {
             return await recoverSep30Account({
                 serverUrl: url,
                 accountId: params.accountId,
-                recoveryToken: params.recoveryToken,
+                authToken: params.authToken,
+                signingAddress: params.signingAddress,
+                transaction: params.transaction,
             });
         }
         catch (err) {

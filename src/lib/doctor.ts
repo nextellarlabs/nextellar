@@ -6,11 +6,19 @@ import path from "path";
 import fs from "fs-extra";
 import pc from "picocolors";
 import { confirm, isCancel } from "@clack/prompts";
+import { execa } from "execa";
 
 const exec = util.promisify(execCb) as (
   cmd: string,
   opts?: { timeout?: number },
 ) => Promise<{ stdout: string; stderr: string }>;
+
+// A fix is an argv, never a shell string: it is executed without a shell so
+// nothing in it can be re-interpreted as shell syntax.
+export type FixCommand = {
+  command: string;
+  args: string[];
+};
 
 export type CheckResult = {
   id: string;
@@ -19,8 +27,15 @@ export type CheckResult = {
   ok: boolean;
   detail?: string;
   fix?: string;
-  fixCommand?: string;
+  fixCommand?: FixCommand;
   link?: string;
+};
+
+export type FixResult = {
+  id: string;
+  command: string;
+  success: boolean;
+  stderr: string;
 };
 
 export type DoctorOutput = {
@@ -28,6 +43,7 @@ export type DoctorOutput = {
   horizonUrl: string;
   sorobanUrl: string;
   checks: CheckResult[];
+  fixes: FixResult[];
   passed: number;
   failed: number;
   requiredFailures: number;
@@ -38,15 +54,15 @@ const DEFAULT_SOROBAN = "https://soroban-testnet.stellar.org";
 
 // Accept only well-formed http(s) URLs from flags/config so a malformed value
 // fails fast with a clear message instead of crashing a check's error path.
-function assertValidUrl(url: string, flag: string): void {
+function assertValidUrl(url: string, source: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    throw new Error(`Invalid ${flag}: "${url}" is not a valid URL.`);
+    throw new Error(`Invalid ${source}: "${url}" is not a valid URL.`);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`Invalid ${flag}: "${url}" must use http or https.`);
+    throw new Error(`Invalid ${source}: "${url}" must use http or https.`);
   }
 }
 
@@ -86,6 +102,15 @@ function resolveUrls(
     } catch {
       // ignore corrupt config
     }
+  }
+
+  // Validated outside the try above so a bad URL isn't swallowed with corrupt
+  // JSON, and only when used, so a flag can still override a bad config value.
+  if (!horizonUrl && configHorizon) {
+    assertValidUrl(configHorizon, "horizonUrl in .nextellar/config.json");
+  }
+  if (!sorobanUrl && configSoroban) {
+    assertValidUrl(configSoroban, "sorobanUrl in .nextellar/config.json");
   }
 
   return {
@@ -176,7 +201,7 @@ async function checkYarn(): Promise<CheckResult> {
     ok,
     detail: ok ? `v${res.out}` : "Not installed",
     fix: "Install: npm install -g yarn",
-    fixCommand: "npm install -g yarn",
+    fixCommand: { command: "npm", args: ["install", "-g", "yarn"] },
   };
 }
 
@@ -190,7 +215,7 @@ async function checkPnpm(): Promise<CheckResult> {
     ok,
     detail: ok ? `v${res.out}` : "Not installed",
     fix: "Install: npm install -g pnpm",
-    fixCommand: "npm install -g pnpm",
+    fixCommand: { command: "npm", args: ["install", "-g", "pnpm"] },
   };
 }
 
@@ -231,8 +256,11 @@ export async function checkStellarCli(): Promise<CheckResult> {
     required: false,
     ok,
     detail: ok ? res.out : "Not installed (needed for contract development)",
-    fix: "Install: cargo install stellar-cli",
-    fixCommand: "cargo install stellar-cli",
+    fix: "Install: cargo install --locked stellar-cli",
+    fixCommand: {
+      command: "cargo",
+      args: ["install", "--locked", "stellar-cli"],
+    },
   };
 }
 
@@ -246,7 +274,10 @@ async function checkWasmTarget(): Promise<CheckResult> {
     ok,
     detail: ok ? "wasm32-unknown-unknown installed" : "Not installed",
     fix: "Install: rustup target add wasm32-unknown-unknown",
-    fixCommand: "rustup target add wasm32-unknown-unknown",
+    fixCommand: {
+      command: "rustup",
+      args: ["target", "add", "wasm32-unknown-unknown"],
+    },
   };
 }
 
@@ -366,7 +397,7 @@ async function checkWalletAdapterSdks(): Promise<CheckResult> {
         : "Reinstall @creit.tech/stellar-wallets-kit",
     fixCommand:
       !ok && missingInstallable.length === missingLabels.length
-        ? `npm install ${missingInstallable.join(" ")}`
+        ? { command: "npm", args: ["install", ...missingInstallable] }
         : undefined,
     link: "https://github.com/Creit-Tech/Stellar-Wallets-Kit",
   };
@@ -503,20 +534,27 @@ async function checkSorobanCompat(): Promise<CheckResult> {
 }
 
 async function checkHorizon(horizonUrl: string): Promise<CheckResult> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(horizonUrl, {
-      method: "HEAD",
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  const probe = async (method: "HEAD" | "GET") =>
+    fetch(horizonUrl, {
+      method,
       signal: controller.signal,
     });
-    clearTimeout(timeout);
+
+  try {
+    let method: "HEAD" | "GET" = "HEAD";
+    let res = await probe("HEAD");
+    if (res.status === 405 || res.status === 501) {
+      method = "GET";
+      res = await probe("GET");
+    }
     return {
       id: "horizon",
       name: "Horizon API",
       required: true,
       ok: res.ok,
-      detail: `${horizonUrl} (${res.status})`,
+      detail: `${horizonUrl} (${res.status}, ${method})`,
       fix: "Check network or use --horizon-url to override",
       link: horizonUrl,
     };
@@ -530,31 +568,58 @@ async function checkHorizon(horizonUrl: string): Promise<CheckResult> {
       fix: `Ensure network access to ${safeHost(horizonUrl)}`,
       link: horizonUrl,
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 async function checkSoroban(sorobanUrl: string): Promise<CheckResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(sorobanUrl, {
       method: "POST",
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
-        method: "status",
+        method: "getHealth",
         params: [],
       }),
       headers: { "content-type": "application/json" },
       signal: controller.signal,
     });
-    clearTimeout(timeout);
+
+    let payload: {
+      error?: { message?: string };
+      result?: { status?: string };
+    } = {};
+    try {
+      payload = (await res.json()) as typeof payload;
+    } catch {
+      payload = {};
+    }
+
+    if (payload.error?.message) {
+      return {
+        id: "soroban",
+        name: "Soroban RPC",
+        required: false,
+        ok: false,
+        detail: payload.error.message,
+        fix: "Check network or use --soroban-url to override",
+        link: sorobanUrl,
+      };
+    }
+
+    const healthy = res.ok && payload.result?.status === "healthy";
     return {
       id: "soroban",
       name: "Soroban RPC",
       required: false,
-      ok: res.ok,
-      detail: `${sorobanUrl} (${res.status})`,
+      ok: healthy,
+      detail: healthy
+        ? `${sorobanUrl} (${res.status})`
+        : `${sorobanUrl} (${res.status}${payload.result?.status ? `, ${payload.result.status}` : ""})`,
       fix: "Check network or use --soroban-url to override",
       link: sorobanUrl,
     };
@@ -568,6 +633,8 @@ async function checkSoroban(sorobanUrl: string): Promise<CheckResult> {
       fix: `Ensure network access to ${safeHost(sorobanUrl)}`,
       link: sorobanUrl,
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -669,7 +736,8 @@ async function checkStellarToml(): Promise<CheckResult> {
 }
 
 // v2 adds the resolved `horizonUrl` and `sorobanUrl` top-level fields (#668).
-export const DOCTOR_JSON_SCHEMA_VERSION = 2;
+// v3 adds the `fixes` array reporting what `--fix` attempted (#1373).
+export const DOCTOR_JSON_SCHEMA_VERSION = 3;
 
 export type DoctorOptions = {
   json?: boolean;
@@ -678,21 +746,116 @@ export type DoctorOptions = {
   sorobanUrl?: string;
 };
 
+type FixExecutor = (
+  command: FixCommand,
+  options: { timeout: number },
+) => Promise<{ stdout?: unknown; stderr?: unknown }>;
+
+// execa with argv: fix commands never go through a shell (#1372).
+const execFix: FixExecutor = (fix, options) =>
+  execa(fix.command, fix.args, options);
+
+let fixExecutor: FixExecutor = execFix;
+
+/**
+ * Test-only seam (#1373): substitutes how fix commands are executed, so
+ * tests can simulate a fix succeeding/failing without running a real
+ * `npm install -g ...`. Pass `undefined` to restore the real executor.
+ */
+export function setFixExecutorForTest(executor: FixExecutor | undefined): void {
+  fixExecutor = executor ?? execFix;
+}
+
+const MAX_STDERR_SUMMARY = 500;
+
+function summarizeStderr(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  return text.length > MAX_STDERR_SUMMARY
+    ? `${text.slice(0, MAX_STDERR_SUMMARY - 1)}…`
+    : text;
+}
+
+/**
+ * Run a fix command for --json mode: no console output (stdout must stay
+ * a single JSON document) and never throws; the outcome is returned.
+ * Global installs need a confirmation that JSON mode cannot ask for, so they
+ * are reported as skipped.
+ */
+async function runFixForJson(check: CheckResult): Promise<FixResult> {
+  const fix = check.fixCommand as FixCommand;
+  const command = formatFixCommand(fix);
+  if (isGlobalInstall(fix)) {
+    return {
+      id: check.id,
+      command,
+      success: false,
+      stderr:
+        "Skipped: global installs need confirmation. Run the command yourself, or use --fix without --json.",
+    };
+  }
+  try {
+    const { stderr } = await fixExecutor(fix, { timeout: 120000 });
+    return {
+      id: check.id,
+      command,
+      success: true,
+      stderr: summarizeStderr(stderr),
+    };
+  } catch (err: any) {
+    return {
+      id: check.id,
+      command,
+      success: false,
+      stderr:
+        summarizeStderr(err?.stderr) || summarizeStderr(err?.message || err),
+    };
+  }
+}
+
+function formatFixCommand(fix: FixCommand): string {
+  return [fix.command, ...fix.args].join(" ");
+}
+
+/**
+ * Global installs change the machine outside the project, so they always get
+ * their own confirmation, even for fixes that isSafeFix() allows.
+ */
+function isGlobalInstall({ command, args }: FixCommand): boolean {
+  if (command === "npm")
+    return args.includes("-g") || args.includes("--global");
+  if (command === "cargo") return args[0] === "install";
+  if (command === "rustup") return args[0] === "target" && args[1] === "add";
+  return false;
+}
+
 /**
  * Apply a fix command for a failed check.
  * Returns true if the fix was applied successfully, false otherwise.
  */
 async function applyFix(check: CheckResult): Promise<boolean> {
-  if (!check.fixCommand) {
+  const fix = check.fixCommand;
+  if (!fix) {
     return false;
   }
 
+  const display = formatFixCommand(fix);
   console.log(
-    `\n${pc.dim(`Running fix for ${check.name}:`)} ${pc.cyan(check.fixCommand)}`,
+    `\n${pc.dim(`Running fix for ${check.name}:`)} ${pc.cyan(display)}`,
   );
 
+  if (isGlobalInstall(fix)) {
+    const proceed = await confirm({
+      message: `Run "${display}"? This installs globally.`,
+      initialValue: false,
+    });
+    if (isCancel(proceed) || !proceed) {
+      console.log(pc.dim(`Skipped fix for ${check.name}.`));
+      return false;
+    }
+  }
+
   try {
-    const { stdout, stderr } = await exec(check.fixCommand, {
+    const { stdout, stderr } = await fixExecutor(fix, {
       timeout: 120000,
     });
     if (stdout) console.log(stdout);
@@ -720,22 +883,26 @@ export async function runDoctor(opts?: DoctorOptions) {
     opts?.sorobanUrl,
   );
 
-  let checks = await Promise.all([
-    checkNode(),
-    checkNpm(),
-    checkYarn(),
-    checkPnpm(),
-    checkGit(),
-    checkRustc(),
-    checkStellarCli(),
-    checkWasmTarget(),
-    checkWalletAdapterSdks(),
-    checkSorobanCompat(),
-    checkHorizon(horizonUrl),
-    checkSoroban(sorobanUrl),
-    checkDisk(),
-    checkStellarToml(),
-  ]);
+  const runChecks = () =>
+    Promise.all([
+      checkNode(),
+      checkNpm(),
+      checkYarn(),
+      checkPnpm(),
+      checkGit(),
+      checkRustc(),
+      checkStellarCli(),
+      checkWasmTarget(),
+      checkWalletAdapterSdks(),
+      checkSorobanCompat(),
+      checkHorizon(horizonUrl),
+      checkSoroban(sorobanUrl),
+      checkDisk(),
+      checkStellarToml(),
+    ]);
+
+  let checks = await runChecks();
+  const fixes: FixResult[] = [];
 
   // If --fix is enabled and not in JSON mode, offer to fix safe failures
   if (fix && !json) {
@@ -772,24 +939,22 @@ export async function runDoctor(opts?: DoctorOptions) {
             ),
           );
           // Re-run all checks to verify fixes
-          checks = await Promise.all([
-            checkNode(),
-            checkNpm(),
-            checkYarn(),
-            checkPnpm(),
-            checkGit(),
-            checkRustc(),
-            checkStellarCli(),
-            checkWasmTarget(),
-            checkWalletAdapterSdks(),
-            checkSorobanCompat(),
-            checkHorizon(horizonUrl),
-            checkSoroban(sorobanUrl),
-            checkDisk(),
-            checkStellarToml(),
-          ]);
+          checks = await runChecks();
         }
       }
+    }
+  }
+
+  // --fix with --json: there is no TTY to prompt on (and a prompt would
+  // corrupt the JSON on stdout), so the explicit flag is treated as consent
+  // to apply the same safe fixes, except global installs, and each one is
+  // reported in `fixes`.
+  if (fix && json) {
+    for (const check of checks.filter((c) => !c.ok && isSafeFix(c))) {
+      fixes.push(await runFixForJson(check));
+    }
+    if (fixes.some((f) => f.success)) {
+      checks = await runChecks();
     }
   }
 
@@ -803,10 +968,12 @@ export async function runDoctor(opts?: DoctorOptions) {
       horizonUrl,
       sorobanUrl,
       // fixCommand is an internal detail used to drive `--fix`'s prompt/exec
-      // flow; it's not part of the public --json schema, so strip it here.
+      // flow; it's not part of the public --json schema, so strip it here
+      // (the attempted command is reported in `fixes` instead).
       checks: checks.map(
         ({ fixCommand: _fixCommand, ...publicCheck }) => publicCheck,
       ),
+      fixes,
       passed,
       failed,
       requiredFailures,

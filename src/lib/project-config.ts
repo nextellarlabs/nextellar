@@ -5,6 +5,8 @@ export interface ProjectConfig {
   nextellarVersion: string;
   template: string;
   createdAt: string;
+  templateHashes?: Record<string, string>;
+  fileHashes?: Record<string, string>;
   [key: string]: unknown;
 }
 

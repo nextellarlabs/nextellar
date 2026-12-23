@@ -1,13 +1,12 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef, useMemo, ReactNode } from 'react';
 import {
   Horizon,
   TransactionBuilder,
   Operation,
   Networks,
   Asset,
-  BASE_FEE
 } from '@stellar/stellar-sdk';
 // `ISupportedWallet`/`WalletNetwork` are only imported for their types below;
 // the runtime enum value is read off the lazily-loaded module at call sites
@@ -17,6 +16,12 @@ import type { ISupportedWallet, WalletNetwork } from "@creit.tech/stellar-wallet
 import { NETWORKS, NetworkConfig, assertValidNetworkUrl } from '../config/networks';
 import { storage } from '../lib/storage';
 import { toStellarMemo, type PaymentMemo } from '../lib/memo';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmissionStatus,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 // `@creit.tech/stellar-wallets-kit` pulls in every wallet connector module
 // (Freighter, Albedo, Lobstr, xBull, Hana). None of that is needed for the
@@ -83,6 +88,16 @@ export interface PaymentOptions {
    * submit themselves.
    */
   sponsor?: string;
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
+  fee?: number | string;
+  /** Explicit fee-bump maxFee override in stroops when `sponsor` is set. */
+  maxFee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops when using Horizon `fee_stats` (default `100_000`). */
+  maxFeeStroops?: number | string;
+  /** Options controlling Horizon 504 timeout recovery polling and status callbacks. */
+  timeoutRecovery?: SubmitWithTimeoutOptions;
 }
 
 /** Result of a fee-bumped sendPayment call — the sponsor still needs to sign and submit this. */
@@ -127,6 +142,7 @@ interface WalletContextState {
   connected: boolean;
   publicKey?: string;
   walletName?: string;
+  /** @deprecated Read balances from `useWalletBalances()` to avoid re-rendering on every balance refresh. */
   balances: Balance[];
   accounts: WalletAccount[];
   currentAccountIndex: number;
@@ -152,6 +168,8 @@ interface WalletContextState {
   refreshBalances: () => Promise<void>;
   switchAccount: (address: string) => Promise<void>;
   sendPayment?: (opts: PaymentOptions) => Promise<Horizon.HorizonApi.SubmitTransactionResponse | UnsignedFeeBumpResult>;
+  /** Current payment submission lifecycle status (surfaces `'pending_timeout_check'` on Horizon 504). */
+  paymentStatus?: SubmissionStatus;
   /**
    * The network passphrase the connected wallet itself reports, or undefined
    * if not connected or the wallet couldn't answer getNetwork(). Compare
@@ -234,6 +252,13 @@ export const WalletContext = createContext<WalletContextState | undefined>(undef
 export const WalletConfigContext = createContext<WalletConfigContextState | undefined>(undefined);
 
 /**
+ * Separate context that only holds the frequently-changing balances array.
+ * Components that only display balances can subscribe here without re-rendering
+ * on every wallet state change (#1415).
+ */
+export const WalletBalancesContext = createContext<Balance[]>([]);
+
+/**
  * Wallet Provider Component
  * 
  * Wraps your app to provide wallet functionality throughout the component tree.
@@ -281,6 +306,7 @@ export function WalletProvider({
   // True only while the mount-time auto-reconnect of a persisted session is
   // in flight (#910).
   const [reconnecting, setReconnecting] = useState(false);
+  const [paymentStatus, setPaymentStatus] = useState<SubmissionStatus>('idle');
 
   // Consecutive connect() failures, used to compute the backoff delay for
   // the *next* attempt. Not component state — it must not trigger a
@@ -309,7 +335,10 @@ export function WalletProvider({
   }, []);
 
   // Every selectable network: built-in presets plus custom entries.
-  const networks = { ...NETWORKS, ...customNetworks };
+  const networks = useMemo(
+    () => ({ ...NETWORKS, ...customNetworks }),
+    [customNetworks],
+  );
 
   const addCustomNetwork = useCallback(
     (key: string, networkConfig: Omit<NetworkConfig, 'isCustom'>) => {
@@ -707,8 +736,14 @@ export function WalletProvider({
         ? Asset.native()
         : new Asset(opts.asset.code, opts.asset.issuer);
 
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: opts.fee,
+        percentile: opts.feePercentile,
+        maxFeeStroops: opts.maxFeeStroops,
+      });
+
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: activeNetworkPassphrase,
       }).addOperation(
         Operation.payment({
@@ -749,16 +784,31 @@ export function WalletProvider({
         // supplied. Build the unsigned fee-bump wrapper and hand its XDR
         // back to the caller; it's the sponsor's own wallet that needs to
         // sign and submit it from here.
+        const feeBumpMaxFee = await resolveBaseFee(serverRef.current, {
+          fee: opts.maxFee ?? opts.fee,
+          percentile: opts.feePercentile,
+          maxFeeStroops: opts.maxFeeStroops,
+        });
         const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
           opts.sponsor,
-          BASE_FEE,
+          feeBumpMaxFee,
           signedTransaction as import('@stellar/stellar-sdk').Transaction,
           activeNetworkPassphrase
         );
         return { requiresSponsorSignature: true, feeBumpXdr: feeBumpTx.toXDR() };
       }
 
-      const result = await serverRef.current.submitTransaction(signedTransaction);
+      const result = await submitTransactionWithTimeoutRecovery<Horizon.HorizonApi.SubmitTransactionResponse>(
+        serverRef.current,
+        signedTransaction,
+        {
+          ...opts.timeoutRecovery,
+          onStatusChange: (nextStatus, info) => {
+            setPaymentStatus(nextStatus);
+            opts.timeoutRecovery?.onStatusChange?.(nextStatus, info);
+          },
+        }
+      );
 
       await refreshBalances();
       return result;
@@ -856,40 +906,78 @@ export function WalletProvider({
     !!walletNetworkPassphrase &&
     walletNetworkPassphrase !== activeNetworkPassphrase;
 
-  const walletValue: WalletContextState = {
-    connected,
-    publicKey,
-    walletName,
-    balances,
-    accounts,
-    currentAccountIndex,
-    connect,
-    disconnect,
-    getWallets,
-    reconnecting,
-    refreshBalances,
-    switchAccount,
-    sendPayment: connected ? sendPayment : undefined,
-    walletNetworkPassphrase,
-    networkMismatch,
-  };
+  const walletValue: WalletContextState = useMemo(
+    () => ({
+      connected,
+      publicKey,
+      walletName,
+      balances,
+      accounts,
+      currentAccountIndex,
+      connect,
+      disconnect,
+      getWallets,
+      reconnecting,
+      refreshBalances,
+      switchAccount,
+      sendPayment: connected ? sendPayment : undefined,
+      paymentStatus,
+      walletNetworkPassphrase,
+      networkMismatch,
+    }),
+    // `balances` is intentionally included here: the deprecated field on
+    // WalletContextState must stay in sync. Components that re-render too
+    // often on balance changes should migrate to `useWalletBalances()`.
+    [
+      connected,
+      publicKey,
+      walletName,
+      balances,
+      accounts,
+      currentAccountIndex,
+      connect,
+      disconnect,
+      getWallets,
+      reconnecting,
+      refreshBalances,
+      switchAccount,
+      sendPayment,
+      paymentStatus,
+      walletNetworkPassphrase,
+      networkMismatch,
+    ],
+  );
 
-  const configValue: WalletConfigContextState = {
-    activeNetworkKey,
-    horizonUrl: activeHorizonUrl,
-    sorobanUrl: activeSorobanUrl,
-    network: activeNetworkPassphrase,
-    switchNetwork,
-    networks,
-    addCustomNetwork,
-    removeCustomNetwork,
-  };
+  const configValue: WalletConfigContextState = useMemo(
+    () => ({
+      activeNetworkKey,
+      horizonUrl: activeHorizonUrl,
+      sorobanUrl: activeSorobanUrl,
+      network: activeNetworkPassphrase,
+      switchNetwork,
+      networks,
+      addCustomNetwork,
+      removeCustomNetwork,
+    }),
+    [
+      activeNetworkKey,
+      activeHorizonUrl,
+      activeSorobanUrl,
+      activeNetworkPassphrase,
+      switchNetwork,
+      networks,
+      addCustomNetwork,
+      removeCustomNetwork,
+    ],
+  );
 
   return (
     <WalletConfigContext.Provider value={configValue}>
-      <WalletContext.Provider value={walletValue}>
-        {children}
-      </WalletContext.Provider>
+      <WalletBalancesContext.Provider value={balances}>
+        <WalletContext.Provider value={walletValue}>
+          {children}
+        </WalletContext.Provider>
+      </WalletBalancesContext.Provider>
     </WalletConfigContext.Provider>
   );
 }
@@ -945,4 +1033,27 @@ export function useWallet(): WalletContextState {
  */
 export function useWalletConfig(): WalletConfigContextState | undefined {
   return useContext(WalletConfigContext);
+}
+
+/**
+ * Hook to subscribe only to the wallet's balance list (#1415).
+ *
+ * Balances refresh frequently (after every payment, on reconnect, etc.).
+ * Consuming from this dedicated context instead of `useWallet().balances`
+ * means only components that actually display balances re-render on each
+ * refresh — components that only need `connected`, `publicKey`, or the
+ * callbacks are unaffected.
+ *
+ * Must be used within a `WalletProvider`.
+ *
+ * @example
+ * ```tsx
+ * function BalanceDisplay() {
+ *   const balances = useWalletBalances();
+ *   return <ul>{balances.map(b => <li key={b.asset_code}>{b.balance}</li>)}</ul>;
+ * }
+ * ```
+ */
+export function useWalletBalances(): Balance[] {
+  return useContext(WalletBalancesContext);
 }

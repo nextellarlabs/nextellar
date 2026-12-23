@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useEffect } from 'react';
+import { useCallback, useRef, useEffect, useState } from 'react';
 import { 
   Horizon, 
   Keypair, 
@@ -9,13 +9,21 @@ import {
   Networks, 
   Asset,
   Memo,
-  BASE_FEE,
   Transaction,
   StrKey,
   MuxedAccount
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
 import { classifyHorizonError, toThrowableHorizonError } from '../lib/horizon-errors';
+import {
+  resolveBaseFee,
+  type FeePercentile,
+} from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmissionStatus,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 /**
  * Payment parameters for building transactions
@@ -27,7 +35,12 @@ export type PaymentParams = {
   asset?: 'XLM' | { code: string; issuer: string };
   memo?: string;
   sponsor?: string;
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
   fee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops when using Horizon `fee_stats` (default `100_000`). */
+  maxFeeStroops?: number | string;
 };
 
 /**
@@ -104,19 +117,32 @@ const DEFAULT_NETWORK = 'TESTNET';
  * ```
  */
 export function useStellarPayment(
-  opts?: { horizonUrl?: string; network?: 'TESTNET' | 'PUBLIC' }
+  opts?: {
+    horizonUrl?: string;
+    network?: 'TESTNET' | 'PUBLIC';
+    feePercentile?: FeePercentile;
+    maxFeeStroops?: number | string;
+    timeoutRecovery?: SubmitWithTimeoutOptions;
+  }
 ): {
   buildPaymentXDR: (params: PaymentParams) => Promise<string>;
   buildFeeBumpPaymentXDR: (params: PaymentParams & { sponsor: string; maxFee?: number | string }) => Promise<string>;
-  submitSignedXDR: (signedXdrBase64: string) => Promise<PaymentResult>;
-  signAndSubmitWithSecret: (params: PaymentParams & { secret: string }) => Promise<PaymentResult>;
+  submitSignedXDR: (signedXdrBase64: string, submitOpts?: SubmitWithTimeoutOptions) => Promise<PaymentResult>;
+  signAndSubmitWithSecret: (params: PaymentParams & { secret: string }, submitOpts?: SubmitWithTimeoutOptions) => Promise<PaymentResult>;
+  submissionStatus: SubmissionStatus;
+  isPendingTimeoutCheck: boolean;
 } {
   // Auto-consume provider config as fallback
   const providerConfig = useWalletConfig();
   const { 
     horizonUrl = providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL, 
-    network = DEFAULT_NETWORK 
+    network = DEFAULT_NETWORK,
+    feePercentile: defaultFeePercentile,
+    maxFeeStroops: defaultMaxFeeStroops,
+    timeoutRecovery: defaultTimeoutRecovery,
   } = opts || {};
+
+  const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>('idle');
   
   // Refs for persistent instances
   const serverRef = useRef<Horizon.Server | null>(null);
@@ -171,8 +197,10 @@ export function useStellarPayment(
    * Validate amount format
    */
   const isValidAmount = useCallback((amount: string): boolean => {
-    const parsed = parseFloat(amount);
-    return !isNaN(parsed) && parsed > 0 && parsed <= 922337203685.4775807;
+    if (!/^\d+(?:\.\d{1,7})?$/.test(amount)) return false;
+    const [whole, fraction = ''] = amount.split('.');
+    const stroops = BigInt(whole) * BigInt(10_000_000) + BigInt(fraction.padEnd(7, '0'));
+    return stroops > BigInt(0) && stroops <= BigInt('9223372036854775807');
   }, []);
 
   const isValidAssetCode = useCallback((code: string): boolean => {
@@ -243,9 +271,16 @@ export function useStellarPayment(
         ? Asset.native() 
         : new Asset(params.asset.code, params.asset.issuer);
 
+      // Resolve surge-aware base fee from Horizon fee_stats (or explicit override)
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: params.fee,
+        percentile: params.feePercentile ?? defaultFeePercentile,
+        maxFeeStroops: params.maxFeeStroops ?? defaultMaxFeeStroops,
+      });
+
       // Build transaction
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: getNetworkPassphrase(),
       });
 
@@ -276,7 +311,7 @@ export function useStellarPayment(
       // Re-throw validation and other errors unchanged
       throw toThrowableHorizonError(err, horizonError, 'Failed to build payment transaction');
     }
-  }, [serverRef, validatePaymentParams, getNetworkPassphrase]);
+  }, [serverRef, validatePaymentParams, getNetworkPassphrase, defaultFeePercentile, defaultMaxFeeStroops]);
 
   /**
    * Submit a signed transaction XDR to the network
@@ -284,7 +319,10 @@ export function useStellarPayment(
    * @param signedXdrBase64 - Base64-encoded signed transaction XDR
    * @returns Promise resolving to PaymentResult
    */
-  const submitSignedXDR = useCallback(async (signedXdrBase64: string): Promise<PaymentResult> => {
+  const submitSignedXDR = useCallback(async (
+    signedXdrBase64: string,
+    submitOpts?: SubmitWithTimeoutOptions
+  ): Promise<PaymentResult> => {
     if (!serverRef.current) {
       throw new Error('Horizon server not initialized');
     }
@@ -302,9 +340,23 @@ export function useStellarPayment(
     try {
       // Parse the signed transaction
       const transaction = new Transaction(signedXdrBase64, getNetworkPassphrase());
-      
-      // Submit to network
-      const result = await serverRef.current.submitTransaction(transaction);
+
+      const mergedTimeoutOpts: SubmitWithTimeoutOptions = {
+        ...defaultTimeoutRecovery,
+        ...submitOpts,
+        onStatusChange: (nextStatus, info) => {
+          setSubmissionStatus(nextStatus);
+          defaultTimeoutRecovery?.onStatusChange?.(nextStatus, info);
+          submitOpts?.onStatusChange?.(nextStatus, info);
+        },
+      };
+
+      // Submit to network with Horizon 504 hash-check recovery (#1401)
+      const result = await submitTransactionWithTimeoutRecovery(
+        serverRef.current,
+        transaction,
+        mergedTimeoutOpts
+      );
       
       return {
         success: true,
@@ -326,7 +378,7 @@ export function useStellarPayment(
         resultCodes: horizonError.resultCodes
       };
     }
-  }, [serverRef, getNetworkPassphrase]);
+  }, [serverRef, getNetworkPassphrase, defaultTimeoutRecovery]);
 
   /**
    * **DEVELOPMENT-ONLY**: Sign and submit a payment transaction using a secret key
@@ -351,7 +403,8 @@ export function useStellarPayment(
    * ```
    */
   const signAndSubmitWithSecret = useCallback(async (
-    params: PaymentParams & { secret: string }
+    params: PaymentParams & { secret: string },
+    submitOpts?: SubmitWithTimeoutOptions
   ): Promise<PaymentResult> => {
     // Validate secret key
     if (!params.secret || !isValidSecret(params.secret)) {
@@ -379,7 +432,7 @@ export function useStellarPayment(
       transaction.sign(keypair);
       
       // Submit signed transaction
-      const result = await submitSignedXDR(transaction.toXDR());
+      const result = await submitSignedXDR(transaction.toXDR(), submitOpts);
       
       return result;
     } catch (err: unknown) {
@@ -406,21 +459,28 @@ export function useStellarPayment(
 
     const innerTxXdr = await buildPaymentXDR(params);
     const innerTx = new Transaction(innerTxXdr, getNetworkPassphrase());
+    const resolvedMaxFee = await resolveBaseFee(serverRef.current, {
+      fee: params.maxFee,
+      percentile: params.feePercentile ?? defaultFeePercentile,
+      maxFeeStroops: params.maxFeeStroops ?? defaultMaxFeeStroops,
+    });
 
     const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
       params.sponsor,
-      String(params.maxFee || BASE_FEE),
+      resolvedMaxFee,
       innerTx,
       getNetworkPassphrase()
     );
 
     return feeBumpTx.toXDR();
-  }, [serverRef, isValidAddress, buildPaymentXDR, getNetworkPassphrase]);
+  }, [serverRef, isValidAddress, buildPaymentXDR, getNetworkPassphrase, defaultFeePercentile, defaultMaxFeeStroops]);
 
   return {
     buildPaymentXDR,
     buildFeeBumpPaymentXDR,
     submitSignedXDR,
     signAndSubmitWithSecret,
+    submissionStatus,
+    isPendingTimeoutCheck: submissionStatus === 'pending_timeout_check',
   };
 }
