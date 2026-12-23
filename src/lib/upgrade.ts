@@ -44,6 +44,7 @@ interface UpgradeOptions {
   interactive?: boolean;
   /** Injectable prompt handler; primarily for tests and custom UIs. */
   prompt?: UpgradePromptHandler;
+  forceOverwrite?: boolean;
 }
 
 /** One template file that differs from the local project (or is missing). */
@@ -54,6 +55,7 @@ interface UpgradeChange {
   status: "added" | "updated";
   source: string;
   isOverlay: boolean;
+  classification: "unchanged" | "safe" | "conflict";
 }
 
 /** A candidate file resolved from the base starter or an overlay layer. */
@@ -228,6 +230,87 @@ export function renderInteractivePreview(
   return [header, ...lines];
 }
 
+export type ProjectLanguage = "typescript" | "javascript";
+
+const TS_EXT_RE = /\.(tsx?)$/;
+const JS_EXT_RE = /\.(jsx?)$/;
+
+/**
+ * Determines whether the target project is TypeScript or JavaScript.
+ * Checks the recorded `language` field in `.nextellar/config.json` first, then
+ * `tsconfig.json` / `jsconfig.json` (matching `add-contract.ts` and
+ * `status-usage.ts`), and finally existing files under `src/hooks` / `src/lib`.
+ */
+export async function detectProjectLanguage(
+  cwd: string,
+  projectConfig: Record<string, unknown>,
+): Promise<ProjectLanguage> {
+  const recorded = projectConfig.language;
+  if (typeof recorded === "string") {
+    const normalized = recorded.trim().toLowerCase();
+    if (normalized === "javascript" || normalized === "js") {
+      return "javascript";
+    }
+    if (normalized === "typescript" || normalized === "ts") {
+      return "typescript";
+    }
+  }
+
+  if (await fs.pathExists(path.join(cwd, "tsconfig.json"))) {
+    return "typescript";
+  }
+  if (await fs.pathExists(path.join(cwd, "jsconfig.json"))) {
+    return "javascript";
+  }
+
+  let hasTs = false;
+  let hasJs = false;
+  for (const sub of ["hooks", "lib"]) {
+    const dir = path.join(cwd, "src", sub);
+    if (!(await fs.pathExists(dir))) continue;
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (TS_EXT_RE.test(entry.name)) hasTs = true;
+      if (JS_EXT_RE.test(entry.name)) hasJs = true;
+    }
+  }
+  if (hasJs && !hasTs) return "javascript";
+
+  return "typescript";
+}
+
+/** Returns true when a file's extension belongs to the opposite language. */
+export function isWrongLanguageFile(
+  relPath: string,
+  language: ProjectLanguage,
+): boolean {
+  if (language === "javascript") {
+    return TS_EXT_RE.test(relPath) && !relPath.endsWith(".d.ts");
+  }
+  return JS_EXT_RE.test(relPath);
+}
+
+/**
+ * Normalizes a relative file path to use the extension appropriate for the
+ * target language while preserving its directory and basename.
+ */
+export function normalizeForLanguage(
+  relPath: string,
+  language: ProjectLanguage,
+): string {
+  const ext = path.posix.extname(relPath);
+  const base = relPath.slice(0, relPath.length - ext.length);
+  if (language === "javascript") {
+    if (ext === ".ts") return `${base}.js`;
+    if (ext === ".tsx") return `${base}.jsx`;
+  } else {
+    if (ext === ".js") return `${base}.ts`;
+    if (ext === ".jsx") return `${base}.tsx`;
+  }
+  return relPath;
+}
+
 function findTemplateSubdir(dirName: string) {
   const base = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
   // src/lib/upgrade.ts, dist/src/lib/upgrade.js and a bundled dist/templates
@@ -243,12 +326,22 @@ function findTemplateSubdir(dirName: string) {
   );
 }
 
-function findTemplateDir(templateName: string) {
-  // A registered template's TypeScript starter may live in a directory with a
-  // different name (e.g. `full` is composed on top of `default`, #1112), so
-  // resolve through the registry first and fall back to the raw name.
-  const dirName = getTemplate(templateName)?.tsDir ?? templateName;
-  return findTemplateSubdir(dirName);
+function findTemplateDir(
+  templateName: string,
+  language: ProjectLanguage = "typescript",
+) {
+  // Resolve registered templates using the detected project language so JS
+  // projects compare against `jsDir` instead of `tsDir` (#1351).
+  const template = getTemplate(templateName);
+  if (!template) return findTemplateSubdir(templateName);
+  if (language === "javascript" && !template.jsDir) {
+    throw new Error(
+      `Template "${templateName}" is not available for JavaScript yet.`,
+    );
+  }
+  return findTemplateSubdir(
+    language === "javascript" ? (template.jsDir as string) : template.tsDir,
+  );
 }
 
 /** Collects direct files inside the given subdirectories of a template `src/`. */
@@ -304,6 +397,7 @@ async function collectUpgradeCandidates(
   templateName: string,
   templateDir: string,
   projectConfig: Record<string, unknown>,
+  language: ProjectLanguage,
 ): Promise<UpgradeCandidate[]> {
   const merged = new Map<string, UpgradeCandidate>();
   const baseSource = getTemplate(templateName)?.tsDir ?? templateName;
@@ -320,7 +414,7 @@ async function collectUpgradeCandidates(
     });
   }
 
-  const overlayName = resolveTemplateOverlayDir(templateName, true);
+  const overlayName = resolveTemplateOverlayDir(templateName, language === "typescript");
   if (overlayName) {
     const overlayDir = findTemplateSubdir(overlayName);
     if (!(await fs.pathExists(overlayDir))) {
@@ -373,6 +467,9 @@ interface InteractiveUpgradeContext {
   nextellarDir: string;
   configPath: string;
   projectConfig: Record<string, unknown>;
+  templateHashes: Record<string, string>;
+  fileHashes: Record<string, string>;
+  forceOverwrite: boolean;
   templateName: string;
   currentVersion: string;
   cliVersion: string;
@@ -399,6 +496,8 @@ async function runInteractiveUpgrade(
     nextellarDir,
     configPath,
     projectConfig,
+    templateHashes,
+    fileHashes,
     templateName,
     currentVersion,
     cliVersion,
@@ -453,6 +552,7 @@ async function runInteractiveUpgrade(
   try {
     for (const change of changes) {
       const relPosix = toPosix(change.file);
+
       const templateBuf = await fs.readFile(change.templateFile);
       const templateHash = sha256Hex(templateBuf);
       const localExists = await fs.pathExists(change.projectFile);
@@ -500,6 +600,8 @@ async function runInteractiveUpgrade(
         }
         await fs.ensureDir(path.dirname(change.projectFile));
         await fs.copyFile(change.templateFile, change.projectFile);
+        templateHashes[relPosix] = templateHash;
+        fileHashes[relPosix] = templateHash;
         if (state.skipped[relPosix] !== undefined) {
           delete state.skipped[relPosix];
         }
@@ -544,6 +646,8 @@ async function runInteractiveUpgrade(
   if (changedSomething) {
     projectConfig.nextellarVersion = cliVersion;
     projectConfig.updatedAt = new Date().toISOString();
+    projectConfig.templateHashes = templateHashes;
+    projectConfig.fileHashes = fileHashes;
     await fs.writeJson(configPath, projectConfig, { spaces: 2 });
   }
   await ctx.persistMigration();
@@ -606,6 +710,18 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     fallbackCreatedAt: configStat.mtime.toISOString(),
   });
   const projectConfig: Record<string, unknown> = { ...migration.config };
+
+  const templateHashes = (
+    projectConfig.templateHashes &&
+    typeof projectConfig.templateHashes === "object"
+      ? projectConfig.templateHashes
+      : {}
+  ) as Record<string, string>;
+  const fileHashes = (
+    projectConfig.fileHashes && typeof projectConfig.fileHashes === "object"
+      ? projectConfig.fileHashes
+      : {}
+  ) as Record<string, string>;
   const templateName = String(projectConfig.template || "default");
   const currentVersion = String(projectConfig.nextellarVersion || "unknown");
   const persistMigration = async () => {
@@ -629,8 +745,10 @@ export async function upgrade(opts: UpgradeOptions = {}) {
   const myPkg = await fs.readJson(myPkgPath);
   const cliVersion: string = myPkg.version || "0.0.0";
 
+  const language = await detectProjectLanguage(cwd, projectConfig);
+
   console.log(pc.cyan("Nextellar Upgrade"));
-  console.log(`Project template: ${pc.bold(templateName)}`);
+  console.log(`Project template: ${pc.bold(templateName)} (${language})`);
   console.log(`${currentVersion} -> ${cliVersion}`);
   if (migration.migrated) {
     console.log(
@@ -660,7 +778,7 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     );
   }
 
-  const templateDir = findTemplateDir(templateName);
+  const templateDir = findTemplateDir(templateName, language);
   if (!templateDir || !(await fs.pathExists(templateDir))) {
     throw new Error(`Could not locate template for '${templateName}'`);
   }
@@ -670,19 +788,44 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     templateName,
     templateDir,
     projectConfig,
+    language,
   );
 
-  // Compare and collect diffs
+  // Compare and collect diffs, matching by basename + language extension and
+  // refusing to add wrong-language files (#1351).
   const changes: UpgradeChange[] = [];
   let unchangedCount = 0;
   for (const { file: rel, templateFile, source, isOverlay } of candidates) {
-    const projectFile = path.join(cwd, "src", rel);
+    if (isWrongLanguageFile(rel, language)) {
+      console.log(
+        pc.yellow(
+          `⚠ Skipping ${rel} (wrong language for ${language} project; refusing to add ${path.posix.extname(rel)} file).`,
+        ),
+      );
+      continue;
+    }
+    const targetRel = normalizeForLanguage(rel, language);
+    const projectFile = path.join(cwd, "src", targetRel);
+    const templateHash = sha256Hex(await fs.readFile(templateFile));
+    const baselineTemplateHash = templateHashes[targetRel];
+    const baselineFileHash = fileHashes[targetRel];
+
+    // No upstream change since the last scaffold/upgrade: keep the local file.
+    if (
+      baselineTemplateHash === templateHash &&
+      (await fs.pathExists(projectFile))
+    ) {
+      unchangedCount++;
+      continue;
+    }
+
     if (!(await fs.pathExists(projectFile))) {
       changes.push({
-        file: rel,
+        file: targetRel,
         projectFile,
         templateFile,
         status: "added",
+        classification: "safe",
         source,
         isOverlay,
       });
@@ -694,12 +837,19 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       fs.readFile(templateFile),
       fs.readFile(projectFile),
     ]);
+    // Projects scaffolded before baselines were recorded have no hash to
+    // compare against; they keep the previous backup-and-update behaviour.
+    const classification =
+      !baselineFileHash || sha256Hex(b) === baselineFileHash
+        ? "safe"
+        : "conflict";
     if (!a.equals(b)) {
       changes.push({
-        file: rel,
+        file: targetRel,
         projectFile,
         templateFile,
         status: "updated",
+        classification,
         source,
         isOverlay,
       });
@@ -731,7 +881,6 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       }
     }
   }
-
   if (changes.length === 0 && Object.keys(pkgChanges).length === 0) {
     console.log(pc.green("✔️  No template updates to apply."));
     if (!opts.dryRun && !opts.check) await persistMigration();
@@ -784,6 +933,9 @@ export async function upgrade(opts: UpgradeOptions = {}) {
       nextellarDir,
       configPath,
       projectConfig,
+      templateHashes,
+      fileHashes,
+      forceOverwrite: opts.forceOverwrite ?? false,
       templateName,
       currentVersion,
       cliVersion,
@@ -872,8 +1024,15 @@ export async function upgrade(opts: UpgradeOptions = {}) {
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   const backupDir = path.join(nextellarDir, "backups", ts);
   await fs.ensureDir(backupDir);
-
+  const appliedFiles: string[] = [];
   for (const c of changes) {
+    if (c.classification === "conflict" && !opts.forceOverwrite) {
+      console.log(
+        pc.yellow(`Skipped ${c.file} (local modifications detected)`),
+      );
+      continue;
+    }
+
     if (await fs.pathExists(c.projectFile)) {
       const relPath = path.relative(cwd, c.projectFile);
       const destBackup = path.join(backupDir, relPath);
@@ -882,11 +1041,16 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     }
     await fs.ensureDir(path.dirname(c.projectFile));
     await fs.copyFile(c.templateFile, c.projectFile);
+
+    templateHashes[c.file] = sha256Hex(await fs.readFile(c.templateFile));
+    fileHashes[c.file] = sha256Hex(await fs.readFile(c.projectFile));
+    appliedFiles.push(c.file);
     console.log(pc.green(`Updated ${c.file}`));
   }
 
   if (Object.keys(pkgChanges).length > 0) {
     const projPkg = await fs.readJson(projPkgPath);
+
     for (const [pkg, v] of Object.entries(pkgChanges)) {
       if (v.to) {
         if (projPkg.dependencies && pkg in projPkg.dependencies)
@@ -896,17 +1060,22 @@ export async function upgrade(opts: UpgradeOptions = {}) {
         else if (!projPkg.dependencies) projPkg.dependencies = { [pkg]: v.to };
       }
     }
+
     // Backup package.json
     await fs.copyFile(projPkgPath, path.join(backupDir, "package.json"));
     await fs.writeJson(projPkgPath, projPkg, { spaces: 2 });
     console.log(pc.green("Updated package.json dependencies"));
   }
 
-  // Update config nextellarVersion (only reached when changes were actually applied)
-  // (also persists any legacy-config migration from above)
-  projectConfig.nextellarVersion = cliVersion;
-  projectConfig.updatedAt = new Date().toISOString();
+  if (appliedFiles.length > 0 || Object.keys(pkgChanges).length > 0) {
+    projectConfig.nextellarVersion = cliVersion;
+    projectConfig.updatedAt = new Date().toISOString();
+  }
+
+  projectConfig.templateHashes = templateHashes;
+  projectConfig.fileHashes = fileHashes;
   await fs.writeJson(configPath, projectConfig, { spaces: 2 });
+
   if (migration.migrated) {
     console.log(
       pc.green(
@@ -919,7 +1088,7 @@ export async function upgrade(opts: UpgradeOptions = {}) {
     template: templateName,
     fromVersion: currentVersion,
     toVersion: cliVersion,
-    filesChanged: changes.map((c) => c.file),
+    filesChanged: appliedFiles,
     packagesChanged: pkgChanges,
     backupDir: path.relative(cwd, backupDir),
   });

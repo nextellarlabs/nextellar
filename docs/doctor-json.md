@@ -29,10 +29,11 @@ its flag is not validated.
 
 | Field | Type | Description |
 |---|---|---|
-| `schemaVersion` | `number` | Schema version — currently `2`. Increment when the shape changes in a breaking way. |
+| `schemaVersion` | `number` | Schema version — currently `3`. Increment when the shape changes in a breaking way. |
 | `horizonUrl` | `string` | Resolved Horizon endpoint that was probed (from `--horizon-url`, project config, or the testnet default). |
 | `sorobanUrl` | `string` | Resolved Soroban RPC endpoint that was probed (from `--soroban-url`, project config, or the testnet default). |
-| `checks` | `CheckResult[]` | One entry per diagnostic check. |
+| `checks` | `CheckResult[]` | One entry per diagnostic check. When fixes were applied, these reflect the state *after* the fixes. |
+| `fixes` | `FixResult[]` | Remediation attempted by `--fix`. Always present; `[]` when `--fix` was not passed or nothing needed fixing. |
 | `passed` | `number` | Number of checks where `ok` is `true`. |
 | `failed` | `number` | Number of checks where `ok` is `false`. |
 | `requiredFailures` | `number` | Number of checks where both `required` and `!ok` are true. |
@@ -50,6 +51,46 @@ its flag is not validated.
 | `detail` | `string` | optional | Extra context (detected version, error message, etc.). |
 | `fix` | `string` | optional | Short remediation hint. |
 | `link` | `string` | optional | URL to installation docs or further reading. |
+
+## `FixResult` fields
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `string` | The `id` of the failed check the fix targets (matches an entry in `checks`). |
+| `command` | `string` | The fix command that was attempted (e.g. `"npm install -g yarn"`). |
+| `success` | `boolean` | `true` if the command exited successfully, `false` if it failed or timed out. |
+| `stderr` | `string` | Trimmed stderr summary, truncated to 500 characters (ending in `…`). On failure with no stderr, the error message is used. May be empty. |
+
+## `--fix` with `--json`
+
+`nextellar doctor --json --fix` applies the same *safe* fixes as interactive
+`--fix` (optional checks that have a fix command; required checks are never
+auto-fixed). Because `--json` is non-interactive and stdout must remain a
+single JSON document, it does **not** prompt: passing `--fix` is treated as
+consent for fixes inside the project. Global installs (`npm install -g`,
+`cargo install`, `rustup target add`) change the machine, so they are never run
+in JSON mode: they are reported with `success: false` and a `stderr` that says
+they were skipped. Fixes run sequentially; a failing fix does not stop the rest and is
+reported with `success: false`. If at least one fix succeeded, all checks are
+re-run so `checks`, `passed`, `failed` and `requiredFailures` reflect the
+post-fix state. The exit code is still derived only from `requiredFailures`,
+so a failed optional fix does not change it.
+
+```json
+{
+  "fixes": [
+    {
+      "id": "yarn",
+      "command": "npm install -g yarn",
+      "success": false,
+      "stderr": "Skipped: global installs need confirmation. Run the command yourself, or use --fix without --json."
+    }
+  ]
+}
+```
+
+Without `--json`, `--fix` behaves exactly as before (interactive prompt and
+human-readable output).
 
 ## `soroban-compat` check
 
@@ -73,7 +114,7 @@ the file is absent. See [stellar.toml](./stellar-toml.md).
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "horizonUrl": "https://horizon-testnet.stellar.org",
   "sorobanUrl": "https://soroban-testnet.stellar.org",
   "checks": [
@@ -87,6 +128,7 @@ the file is absent. See [stellar.toml](./stellar-toml.md).
       "link": "https://nodejs.org/"
     }
   ],
+  "fixes": [],
   "passed": 1,
   "failed": 0,
   "requiredFailures": 0
@@ -110,6 +152,11 @@ nextellar doctor --json
 
 Consumers should guard on `schemaVersion`. A bump indicates a breaking change (field removed or renamed). New optional fields may be added at any schema version without a bump.
 
+### Schema history
+
+- **v3** — adds the always-present `fixes` array reporting `--fix` results (#1373). The version was bumped deliberately so consumers can detect that `fixes` is available.
+- **v2** — adds the resolved `horizonUrl` and `sorobanUrl` top-level fields (#668).
+
 ## Tests backing this contract
 
 Two test files guard this contract from opposite directions:
@@ -124,7 +171,7 @@ Two test files guard this contract from opposite directions:
   reachability) via `setCommandRunnerForTest` / `setFreeMemoryProviderForTest`
   and a mocked `fetch` to produce a fully deterministic, healthy-toolchain
   run, then diffs the resulting JSON byte-for-byte against the checked-in
-  fixture at `tests/__fixtures__/doctor-json-v2.golden.json`.
+  fixture at `tests/__fixtures__/doctor-json-v3.golden.json`.
 
 The shape test alone can't catch every regression — e.g. a `detail` string's
 wording changing, or a field's value format shifting — without breaking on
@@ -142,7 +189,7 @@ JSON output, update `src/lib/doctor.ts` and this doc together, then run:
 UPDATE_DOCTOR_GOLDEN=1 npx jest tests/doctor-json-golden.test.ts
 ```
 
-and review the resulting diff to `tests/__fixtures__/doctor-json-v2.golden.json`
+and review the resulting diff to `tests/__fixtures__/doctor-json-v3.golden.json`
 before committing it. If the change is breaking (a field renamed or removed),
 bump `DOCTOR_JSON_SCHEMA_VERSION` per the versioning policy above.
 

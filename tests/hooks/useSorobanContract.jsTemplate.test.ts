@@ -303,15 +303,24 @@ describe("useSorobanContract (js-template)", () => {
     expect(txXdr.length).toBeGreaterThan(0);
   });
 
-  it("invalid contract ID throws immediately", () => {
-    expect(() =>
-      renderHook(() =>
-        useSorobanContract({
-          contractId: "invalid-contract-id",
-          sorobanRpc: SOROBAN_RPC_URL,
-        }),
-      ),
-    ).toThrow(/Invalid Soroban contract ID/);
+  it("invalid contract ID returns an error state instead of throwing on render", async () => {
+    const { result } = renderHook(() =>
+      useSorobanContract({
+        contractId: "invalid-contract-id",
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
+    );
+
+    expect(result.current.isConfigured).toBe(false);
+    expect(result.current.error).toBeInstanceOf(Error);
+    expect(result.current.error?.message).toMatch(
+      /Invalid Soroban contract ID/,
+    );
+
+    await expect(
+      result.current.callFunction("get_count", []),
+    ).rejects.toThrow(/Invalid Soroban contract ID/);
+    expect(mockSimulateTransaction).not.toHaveBeenCalled();
   });
 
   it("simulation RPC error is surfaced through error state", async () => {
@@ -416,15 +425,24 @@ describe("useSorobanContract (js-template)", () => {
     expect(preview!.latestLedger).toBe(1234);
   });
 
-  it("invalid contract ID is surfaced", () => {
-    expect(() =>
-      renderHook(() =>
-        useSorobanContract({
-          contractId: "invalid-contract-id",
-          sorobanRpc: SOROBAN_RPC_URL,
-        }),
-      ),
-    ).toThrow(/Invalid Soroban contract ID/);
+  it("placeholder contract ID returns an error state and rejects simulateContractCall", async () => {
+    const { result } = renderHook(() =>
+      useSorobanContract({
+        contractId: "C_REPLACE_WITH_YOUR_CONTRACT_ID",
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
+    );
+
+    expect(result.current.isConfigured).toBe(false);
+    expect(result.current.error).toBeInstanceOf(Error);
+    expect(result.current.error?.message).toMatch(
+      /Invalid Soroban contract ID/,
+    );
+
+    await expect(
+      result.current.simulateContractCall("get_value", []),
+    ).rejects.toThrow(/Invalid Soroban contract ID/);
+    expect(mockSimulateTransaction).not.toHaveBeenCalled();
   });
 
   it("simulateContractCall surfaces simulation error and sets error state", async () => {

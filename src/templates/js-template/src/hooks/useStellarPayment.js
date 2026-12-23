@@ -100,8 +100,10 @@ export function useStellarPayment(opts) {
      * Validate amount format
      */
     const isValidAmount = useCallback((amount) => {
-        const parsed = parseFloat(amount);
-        return !isNaN(parsed) && parsed > 0 && parsed <= 922337203685.4775807;
+        if (!/^\d+(?:\.\d{1,7})?$/.test(amount)) return false;
+        const [whole, fraction = ''] = amount.split('.');
+        const stroops = BigInt(whole) * BigInt(10000000) + BigInt(fraction.padEnd(7, '0'));
+        return stroops > 0n && stroops <= 9223372036854775807n;
     }, []);
     /**
      * Validate payment parameters

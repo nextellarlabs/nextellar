@@ -34,6 +34,12 @@ function never<T>(): Promise<T> {
   return new Promise<T>(() => {});
 }
 
+export function isValidContractId(contractId: string): boolean {
+  if (!contractId || typeof contractId !== 'string') return false;
+  const trimmed = contractId.trim();
+  return trimmed.length === 56 && trimmed.startsWith('C');
+}
+
 // Storybook-only stand-in for the real useSorobanContract hook. The real hook
 // simulates and builds against a live Soroban RPC; this mock resolves with
 // deterministic data per the active scenario so ContractCallForm can be
@@ -80,5 +86,6 @@ export function useSorobanContract(_opts: SorobanContractOptions): SorobanContra
     submitInvokeWithSecret,
     loading,
     error,
+    isConfigured: true,
   };
 }

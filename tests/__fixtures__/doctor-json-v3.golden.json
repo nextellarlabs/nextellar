@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "horizonUrl": "https://horizon-testnet.stellar.org",
   "sorobanUrl": "https://soroban-testnet.stellar.org",
   "checks": [
@@ -118,6 +118,7 @@
       "detail": "Not present (only needed for apps that issue assets)"
     }
   ],
+  "fixes": [],
   "passed": 14,
   "failed": 0,
   "requiredFailures": 0
