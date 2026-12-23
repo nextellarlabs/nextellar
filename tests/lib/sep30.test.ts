@@ -6,6 +6,7 @@ import {
   recoverSep30Account,
   signSep30Transaction,
 } from "../../src/templates/default/src/lib/sep30";
+import { clearStellarTomlCache } from "../../src/templates/default/src/lib/sep1";
 
 const mockResolve = jest.spyOn(StellarToml.Resolver, "resolve");
 
@@ -27,12 +28,31 @@ const TEST_IDENTITY = {
 describe("sep30 (#1052, #1425)", () => {
   beforeEach(() => {
     mockResolve.mockReset();
+    clearStellarTomlCache();
     global.fetch = jest.fn();
   });
 
   // ── Discovery ───────────────────────────────────────────────────────────────
 
   describe("discoverSep30RecoveryServer", () => {
+    it("resolves stellar.toml through the shared sep1 cache", async () => {
+      mockResolve.mockResolvedValue({
+        RECOVERY_SIGNER: "https://recovery.example.org",
+      } as never);
+
+      await discoverSep30RecoveryServer("example.com");
+      await discoverSep30RecoveryServer("Example.com");
+
+      expect(mockResolve).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects a non-domain homeDomain without hitting the resolver", async () => {
+      await expect(
+        discoverSep30RecoveryServer("https://example.com/path"),
+      ).rejects.toThrow(/not a valid domain/);
+      expect(mockResolve).not.toHaveBeenCalled();
+    });
+
     it("discovers RECOVERY_SIGNER from stellar.toml", async () => {
       mockResolve.mockResolvedValue({
         RECOVERY_SIGNER: "https://recovery.example.org",

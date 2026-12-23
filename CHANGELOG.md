@@ -113,6 +113,12 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Fixed
 
+- `sep30.ts` and `sep45.ts` (`default`, and `sep30.ts` in `defi`) now resolve `stellar.toml` through the shared `sep1.ts`
+  helper instead of calling `StellarToml.Resolver` directly, so they get its domain validation
+  and caching. `sep1.ts` (`default`, `defi`, `full`) now shares one in-flight request between
+  concurrent refreshes, lets only the owning call clear its in-flight entry, discards stale cache
+  writes, keys the cache on `allowHttp`, caps it at 100 domains, and briefly caches failures
+  (30s, `negativeCacheTtlMs`). (#1426)
 - `contracts-template/contracts/counter`: store an admin address on first
   `initialize` (rejecting reinitialization with `CounterError::AlreadyInitialized`),
   require admin authorization for `reset`, extend instance TTL on every write

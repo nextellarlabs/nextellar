@@ -4,6 +4,8 @@ import {
   normalizeStellarTomlDomain,
   clearStellarTomlCache,
   StellarTomlError,
+  getStellarTomlCacheSize,
+  STELLAR_TOML_CACHE_MAX_ENTRIES,
 } from "../../src/templates/default/src/lib/sep1";
 
 // `StellarToml.Resolver.resolve` already covers HTTP fetching, TOML parsing,
@@ -214,6 +216,209 @@ describe("sep1 (#1050)", () => {
         allowHttp: true,
         timeout: 5000,
       });
+    });
+  });
+
+  describe("concurrent refresh and in-flight bookkeeping", () => {
+    type Toml = StellarToml.Api.StellarToml;
+    const deferred = () => {
+      let resolve!: (v: Toml) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<Toml>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    it("shares one request between concurrent forceRefresh calls", async () => {
+      const d = deferred();
+      mockResolve.mockReturnValue(d.promise as never);
+
+      const p1 = fetchStellarToml("example.com", { forceRefresh: true });
+      const p2 = fetchStellarToml("example.com", { forceRefresh: true });
+      d.resolve({ SIGNING_KEY: "G1" });
+
+      await Promise.all([p1, p2]);
+      expect(mockResolve).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets a forceRefresh join a request already in flight", async () => {
+      const d = deferred();
+      mockResolve.mockReturnValue(d.promise as never);
+
+      const p1 = fetchStellarToml("example.com");
+      const p2 = fetchStellarToml("example.com", { forceRefresh: true });
+      d.resolve({ SIGNING_KEY: "G1" });
+
+      expect((await p2).SIGNING_KEY).toBe("G1");
+      await p1;
+      expect(mockResolve).toHaveBeenCalledTimes(1);
+    });
+
+    it("only lets the owning call clear its in-flight entry", async () => {
+      const first = deferred();
+      const second = deferred();
+      mockResolve
+        .mockReturnValueOnce(first.promise as never)
+        .mockReturnValueOnce(second.promise as never);
+
+      const p1 = fetchStellarToml("example.com");
+      clearStellarTomlCache(); // drops the first entry from the map
+      const p2 = fetchStellarToml("example.com"); // new owner
+      expect(mockResolve).toHaveBeenCalledTimes(2);
+
+      first.resolve({ SIGNING_KEY: "OLD" });
+      await p1;
+
+      // p1 finishing must not have removed p2's in-flight entry: a third
+      // caller still joins p2 instead of starting a third request.
+      const p3 = fetchStellarToml("example.com");
+      expect(mockResolve).toHaveBeenCalledTimes(2);
+
+      second.resolve({ SIGNING_KEY: "NEW" });
+      expect((await p2).SIGNING_KEY).toBe("NEW");
+      expect((await p3).SIGNING_KEY).toBe("NEW");
+    });
+
+    it("does not let a stale response overwrite the cache after a clear", async () => {
+      const stale = deferred();
+      mockResolve
+        .mockReturnValueOnce(stale.promise as never)
+        .mockResolvedValueOnce({ SIGNING_KEY: "NEW" } as never);
+
+      const p1 = fetchStellarToml("example.com");
+      clearStellarTomlCache();
+      await fetchStellarToml("example.com"); // caches NEW
+
+      stale.resolve({ SIGNING_KEY: "OLD" });
+      await p1;
+
+      expect((await fetchStellarToml("example.com")).SIGNING_KEY).toBe("NEW");
+      expect(mockResolve).toHaveBeenCalledTimes(2);
+    });
+
+    it("clears the in-flight entry after a failure so the next call retries", async () => {
+      mockResolve.mockRejectedValueOnce(new Error("boom"));
+      await expect(
+        fetchStellarToml("example.com", { negativeCacheTtlMs: 0 }),
+      ).rejects.toThrow(StellarTomlError);
+
+      mockResolve.mockResolvedValueOnce({ SIGNING_KEY: "G1" } as never);
+      const result = await fetchStellarToml("example.com", {
+        negativeCacheTtlMs: 0,
+      });
+      expect(result.SIGNING_KEY).toBe("G1");
+    });
+  });
+
+  describe("cache key", () => {
+    it("does not serve an allowHttp result to an HTTPS-only caller", async () => {
+      mockResolve
+        .mockResolvedValueOnce({ SIGNING_KEY: "HTTP" } as never)
+        .mockResolvedValueOnce({ SIGNING_KEY: "HTTPS" } as never);
+
+      const viaHttp = await fetchStellarToml("example.com", {
+        allowHttp: true,
+      });
+      const viaHttps = await fetchStellarToml("example.com");
+
+      expect(viaHttp.SIGNING_KEY).toBe("HTTP");
+      expect(viaHttps.SIGNING_KEY).toBe("HTTPS");
+      expect(mockResolve).toHaveBeenCalledTimes(2);
+    });
+
+    it("treats allowHttp: false and undefined as the same key", async () => {
+      mockResolve.mockResolvedValue({ SIGNING_KEY: "G1" } as never);
+
+      await fetchStellarToml("example.com");
+      await fetchStellarToml("example.com", { allowHttp: false });
+
+      expect(mockResolve).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("bounded cache", () => {
+    it("never holds more than STELLAR_TOML_CACHE_MAX_ENTRIES domains", async () => {
+      mockResolve.mockResolvedValue({ SIGNING_KEY: "G1" } as never);
+      const total = STELLAR_TOML_CACHE_MAX_ENTRIES + 25;
+
+      for (let i = 0; i < total; i++) {
+        await fetchStellarToml(`d${i}.example.com`);
+      }
+
+      expect(getStellarTomlCacheSize()).toBe(STELLAR_TOML_CACHE_MAX_ENTRIES);
+    });
+
+    it("evicts the oldest entry first", async () => {
+      mockResolve.mockResolvedValue({ SIGNING_KEY: "G1" } as never);
+      for (let i = 0; i < STELLAR_TOML_CACHE_MAX_ENTRIES + 1; i++) {
+        await fetchStellarToml(`d${i}.example.com`);
+      }
+      mockResolve.mockClear();
+
+      await fetchStellarToml("d0.example.com"); // evicted -> refetch
+      expect(mockResolve).toHaveBeenCalledTimes(1);
+      await fetchStellarToml(`d${STELLAR_TOML_CACHE_MAX_ENTRIES}.example.com`); // newest -> still cached
+      expect(mockResolve).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("negative caching", () => {
+    it("remembers a failure so a down domain is not re-fetched", async () => {
+      mockResolve.mockRejectedValue(new Error("503"));
+
+      await expect(fetchStellarToml("down.example.com")).rejects.toThrow(/503/);
+      await expect(fetchStellarToml("down.example.com")).rejects.toThrow(
+        StellarTomlError,
+      );
+
+      expect(mockResolve).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries once the negative TTL has elapsed", async () => {
+      const now = jest.spyOn(Date, "now");
+      now.mockReturnValue(1_000_000);
+      mockResolve.mockRejectedValueOnce(new Error("503"));
+      await expect(fetchStellarToml("down.example.com")).rejects.toThrow();
+
+      now.mockReturnValue(1_000_000 + 31_000);
+      mockResolve.mockResolvedValueOnce({ SIGNING_KEY: "G1" } as never);
+      const result = await fetchStellarToml("down.example.com");
+      now.mockRestore();
+
+      expect(result.SIGNING_KEY).toBe("G1");
+      expect(mockResolve).toHaveBeenCalledTimes(2);
+    });
+
+    it("forceRefresh bypasses a cached failure", async () => {
+      mockResolve.mockRejectedValueOnce(new Error("503"));
+      await expect(fetchStellarToml("down.example.com")).rejects.toThrow();
+
+      mockResolve.mockResolvedValueOnce({ SIGNING_KEY: "G1" } as never);
+      const result = await fetchStellarToml("down.example.com", {
+        forceRefresh: true,
+      });
+
+      expect(result.SIGNING_KEY).toBe("G1");
+    });
+
+    it("does not cache failures when cacheTtlMs is 0", async () => {
+      mockResolve.mockRejectedValue(new Error("503"));
+
+      await expect(
+        fetchStellarToml("down.example.com", { cacheTtlMs: 0 }),
+      ).rejects.toThrow();
+      await expect(
+        fetchStellarToml("down.example.com", { cacheTtlMs: 0 }),
+      ).rejects.toThrow();
+
+      expect(mockResolve).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not cache malformed-domain errors", async () => {
+      await expect(fetchStellarToml("not a domain")).rejects.toThrow();
+      expect(getStellarTomlCacheSize()).toBe(0);
     });
   });
 });

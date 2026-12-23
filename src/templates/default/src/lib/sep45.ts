@@ -25,9 +25,9 @@ import {
   xdr,
   Address,
   Keypair,
-  StellarToml,
   type SigningCallback,
 } from '@stellar/stellar-sdk';
+import { fetchStellarToml } from './sep1';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 import jsXdr from '@stellar/js-xdr';
 
@@ -56,7 +56,7 @@ export async function discoverSep45Endpoint(
   homeDomain: string,
   opts: { allowHttp?: boolean } = {},
 ): Promise<Sep45Endpoint> {
-  const toml = await StellarToml.Resolver.resolve(homeDomain, { allowHttp: opts.allowHttp });
+  const toml = await fetchStellarToml(homeDomain, { allowHttp: opts.allowHttp });
 
   const endpoint = toml.WEB_AUTH_FOR_CONTRACTS_ENDPOINT as string | undefined;
   const contractId = toml.WEB_AUTH_CONTRACT_ID as string | undefined;
