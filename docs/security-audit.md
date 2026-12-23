@@ -70,20 +70,47 @@ Five GitHub Actions workflows and configurations handle security:
 
 ## Scaffolded App Security Headers
 
-Every generated app template (`default`, `defi`, `minimal`, `js-template`, `js-defi`) ships a `next.config` with a `headers()` function setting a Content-Security-Policy and related security headers by default, so a project scaffolded with `nextellar` doesn't start with no security headers at all.
+Every generated app template (`default`, `defi`, `minimal`, `js-template`, `js-defi`, `js-minimal`) ships a `next.config` with a `headers()` function setting a Content-Security-Policy and related security headers by default, so a project scaffolded with `nextellar` doesn't start with no security headers at all.
 
 **Headers set:** `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation denied).
 
-**Documented trade-offs** (also inline as comments above `CSP_DIRECTIVES` in each template's config):
+**Policy trade-offs**
 
 | Directive | Choice | Why | Cost |
 |-----------|--------|-----|------|
 | `script-src` | `'self' 'unsafe-inline'` | Next.js injects small inline hydration/bootstrap scripts that aren't compatible with a strict nonce-less CSP out of the box | Weakens XSS protection somewhat — a nonce-based CSP (Next.js docs: middleware + `nonce`) is strictly better but requires per-project wiring, so it's left as a documented upgrade path rather than the default |
-| `connect-src` | Explicit Horizon/Soroban mainnet + testnet URLs, explicit `relay.walletconnect.com`/`relay.walletconnect.org` (https and wss), plus a broader `wss:` | The app needs to reach Stellar RPC endpoints, and the WalletConnect adapter (`@creit.tech/stellar-wallets-kit` → `@walletconnect/core`) opens a websocket to one of these two relay origins to carry signing requests (#1261); an unlisted origin is silently blocked by the browser | If you point at a custom/self-hosted RPC provider, you must add its origin yourself — this is not auto-detected |
+| `connect-src` | Explicit Horizon/Soroban mainnet + testnet URLs, explicit `relay.walletconnect.com`/`relay.walletconnect.org` (https and wss), plus a broader `wss:` | The app needs to reach Stellar RPC endpoints, and the WalletConnect adapter (`@creit.tech/stellar-wallets-kit` → `@walletconnect/core`) opens a websocket to one of these two relay origins to carry signing requests (#1261); an unlisted origin is silently blocked by the browser | Additional origins must be configured before building (see below) |
 | `img-src` | `'self' data: blob: https:` | Wallet icons come from many different wallet providers' own CDNs, and `@creit.tech/stellar-wallets-kit` renders some icons as data URIs | Broader than a tight allowlist — acceptable since images can't execute script, unlike `script-src` |
+| `frame-src` | `'self'` plus configured anchors | Allows SEP-24 interactive flows | Only trust anchors that may embed content in your app |
 | `frame-ancestors` | `'none'` | Blocks the app from being iframed elsewhere (clickjacking protection) | Breaks intentionally-embedded use cases; change to a specific allowlist if you need to embed the app |
 
 These are conservative production-safe defaults, not a hardened maximum-security policy — projects with stricter requirements (e.g. no inline scripts at all) should adopt a nonce-based CSP after scaffolding.
+
+### Anchors and custom networks
+
+All six configs use `src/templates/security-headers.cjs`. The CLI copies it
+beside the generated app's Next.js config, including for the full templates.
+Set these values in the app's `.env.local` or deployment build environment:
+
+```dotenv
+CSP_ANCHOR_ORIGINS=https://anchor.example,https://api.anchor.example,https://kyc.example
+NEXT_PUBLIC_HORIZON_URL=https://horizon.example
+NEXT_PUBLIC_SOROBAN_URL=https://rpc.example/soroban
+CSP_NETWORK_ORIGINS=https://other-horizon.example,https://other-rpc.example:8443
+```
+
+- List each trusted origin for SEP-1 discovery (`/.well-known/stellar.toml`),
+  anchor APIs and SEP-24 interactive frames, including any redirect destinations.
+  Each anchor gets both `connect-src` and `frame-src`. With an empty list,
+  frames are limited to the app's own origin.
+- Horizon and Soroban URLs add connection permissions only. For networks
+  added in the browser, list the origins of their `horizonUrl` and `sorobanUrl`
+  in `CSP_NETWORK_ORIGINS`. Browser settings cannot change a delivered header.
+- Use comma-separated HTTP(S) URLs, preferably HTTPS. Only scheme, host and
+  port are retained. Paths do not restrict access. Invalid entries, wildcards
+  and URLs containing credentials are ignored. Keep secrets out of public URLs.
+- Restart development or rebuild and redeploy production after changes.
+  Next.js resolves `headers()` at build time for production.
 
 ## Running Audits Locally
 
