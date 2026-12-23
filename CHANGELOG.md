@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Fixed
 
+- Hardened the default template's transaction CSV export against spreadsheet formula injection, included credit-asset issuers in exported labels, and revoked download object URLs after use. (#1430)
 - Extended `stellarResultCodes` across templates with `tx_fee_bump_inner_failed`, `tx_bad_sponsorship`, `tx_bad_min_seq_age_or_gap`, `tx_malformed`, `tx_soroban_invalid`, `op_src_no_trust`, `op_src_not_authorized`, `op_under_dest_min`, `op_over_source_max`, and `op_not_supported`, added `inner_transaction` decoding for fee-bump errors, and switched `useTrustlines` to `decodeResultCodes`. (#1402)
 - Updated `useHorizonStreaming` (`default` and `js-template`) to resume reconnects from the last received `paging_token`, clear fallback polling and reconnect timers across transitions and unmounts, guard against repeated `onerror` timer stacking, and mark `streaming` true only after stream open or first message. (#1406)
 - Updated `HorizonRateLimiter` to parse both delta-seconds and HTTP-date `Retry-After` values safely, extract headers from both Fetch `Headers` and plain Axios-style objects, record requests after completion, and report the true wait time until the sliding window or cooldown clears; updated `docs/horizon-rate-limiter-guide.md`. (#1408)
