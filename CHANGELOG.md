@@ -12,6 +12,10 @@ Pull requests that change files under `src/templates/` must add an entry under
 ### Fixed
 
 - Rewrote `contracts/counter/src/lib.rs` unit tests to register `CounterContract` with `env.register` and use the generated `CounterClient` (covering `initialize`, `increment`, `decrement`, `add`, `reset`, and overflow/underflow panics), added `counter` to the `contracts-template` Cargo workspace, and wired `cargo test` into `contracts:test`. (#1381)
+- SEP-10 fallback now treats `NEXT_PUBLIC_NETWORK=PUBLIC` as mainnet (#1434).
+- Fixed the default template's SEP-10 route failing to build because of a BigInt literal.
+- Updated `WalletProvider.connect()` (`default` template) to open the wallet selection modal synchronously before applying retry backoff delays (preserving transient user activation), apply exponential backoff only to the connection attempt, and catch and count errors thrown inside `onWalletSelected` toward backoff; documented the behavior in `docs/custom-wallet-adapter-guide.md`. (#1416)
+- Hardened the default template's transaction CSV export against spreadsheet formula injection, included credit-asset issuers in exported labels, and revoked download object URLs after use. (#1430)
 - Extended `stellarResultCodes` across templates with `tx_fee_bump_inner_failed`, `tx_bad_sponsorship`, `tx_bad_min_seq_age_or_gap`, `tx_malformed`, `tx_soroban_invalid`, `op_src_no_trust`, `op_src_not_authorized`, `op_under_dest_min`, `op_over_source_max`, and `op_not_supported`, added `inner_transaction` decoding for fee-bump errors, and switched `useTrustlines` to `decodeResultCodes`. (#1402)
 - Updated `useHorizonStreaming` (`default` and `js-template`) to resume reconnects from the last received `paging_token`, clear fallback polling and reconnect timers across transitions and unmounts, guard against repeated `onerror` timer stacking, and mark `streaming` true only after stream open or first message. (#1406)
 - Updated `HorizonRateLimiter` to parse both delta-seconds and HTTP-date `Retry-After` values safely, extract headers from both Fetch `Headers` and plain Axios-style objects, record requests after completion, and report the true wait time until the sliding window or cooldown clears; updated `docs/horizon-rate-limiter-guide.md`. (#1408)
@@ -110,6 +114,12 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Fixed
 
+- `sep30.ts` and `sep45.ts` (`default`, and `sep30.ts` in `defi`) now resolve `stellar.toml` through the shared `sep1.ts`
+  helper instead of calling `StellarToml.Resolver` directly, so they get its domain validation
+  and caching. `sep1.ts` (`default`, `defi`, `full`) now shares one in-flight request between
+  concurrent refreshes, lets only the owning call clear its in-flight entry, discards stale cache
+  writes, keys the cache on `allowHttp`, caps it at 100 domains, and briefly caches failures
+  (30s, `negativeCacheTtlMs`). (#1426)
 - `contracts-template/contracts/counter`: store an admin address on first
   `initialize` (rejecting reinitialization with `CounterError::AlreadyInitialized`),
   require admin authorization for `reset`, extend instance TTL on every write

@@ -48,7 +48,7 @@ HTTP 429: Too Many Requests / Rate limit exceeded
 Public Soroban RPC nodes (`soroban-testnet.stellar.org`) enforce strict IP rate limits per minute.
 
 ### Fix / Resolution
-1. **Use Private RPC Provider**: Switch `NEXT_PUBLIC_SOROBAN_RPC_URL` to a dedicated RPC endpoint (e.g. QuickNode, Blockdaemon, Validation Cloud).
+1. **Use Private RPC Provider**: Switch `NEXT_PUBLIC_SOROBAN_URL` to a dedicated RPC endpoint (e.g. QuickNode, Blockdaemon, Validation Cloud).
 2. **Implement Retry Backoff**: Use exponential backoff and jitter for RPC query hooks (`useSorobanRead`, `useSorobanContract`).
 
 ---
@@ -80,5 +80,5 @@ Error(Value, InvalidInput) / ContractNotExists
 The contract ID / C... address does not exist on the current network passphrase.
 
 ### Fix / Resolution
-- Verify `NEXT_PUBLIC_STELLAR_NETWORK` matches the network where the contract was deployed.
+- Verify `NEXT_PUBLIC_NETWORK` (`PUBLIC` for mainnet, `TESTNET` for testnet) matches the network where the contract was deployed.
 - Confirm contract deployment transaction completed successfully on ledger.

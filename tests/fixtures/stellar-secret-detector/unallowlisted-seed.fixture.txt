@@ -1,0 +1,7 @@
+# Synthetic test vector for #1433 (32 repeating 0x42 bytes). Do not fund or use.
+
+# Valid StrKey checksum (expected to be flagged):
+STELLAR_SYNTHETIC_FIXTURE_SEED=SBBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEE5BQ
+
+# Invalid StrKey checksum with the same 56-char shape (expected to be ignored):
+STELLAR_BAD_CHECKSUM_CANDIDATE=SBBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEE5AA

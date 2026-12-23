@@ -38,16 +38,21 @@ describe("template .env.example parity", () => {
     // Overlays are copied on top of a scaffolded app (contracts, PWA assets,
     // devcontainer files) and have no package.json or .env.example of their
     // own, so they are not app templates.
-    const discovered = (await fs.readdir(TEMPLATES_DIR)).filter(
-      (name) =>
-        ![
-          "contracts-template",
-          "devcontainer-template",
-          "pwa-template",
-          "full",
-          "js-full",
-        ].includes(name),
-    );
+    const discovered = (
+      await fs.readdir(TEMPLATES_DIR, { withFileTypes: true })
+    )
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter(
+        (name) =>
+          ![
+            "contracts-template",
+            "devcontainer-template",
+            "pwa-template",
+            "full",
+            "js-full",
+          ].includes(name),
+      );
     expect(discovered.length).toBeGreaterThan(0);
     for (const name of discovered) {
       expect(APP_TEMPLATES).toContain(name);

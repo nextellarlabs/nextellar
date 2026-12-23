@@ -91,6 +91,29 @@ describe("SEP-10 route (/api/sep10)", () => {
       process.env.SEP10_JWT_SECRET = "too-short";
       expect(getSep10Config()).toBeNull();
     });
+
+    it("derives public-network defaults from NEXT_PUBLIC_NETWORK", () => {
+      setValidSep10Env();
+      delete process.env.SEP10_NETWORK_PASSPHRASE;
+      delete process.env.SEP10_HORIZON_URL;
+
+      process.env.NEXT_PUBLIC_NETWORK = "PUBLIC";
+      const publicConfig = getSep10Config();
+      expect(publicConfig?.networkPassphrase).toBe(Networks.PUBLIC);
+      expect(publicConfig?.horizonUrl).toBe("https://horizon.stellar.org");
+
+      process.env.NEXT_PUBLIC_NETWORK = "mainnet";
+      const mainnetConfig = getSep10Config();
+      expect(mainnetConfig?.networkPassphrase).toBe(Networks.PUBLIC);
+      expect(mainnetConfig?.horizonUrl).toBe("https://horizon.stellar.org");
+
+      process.env.NEXT_PUBLIC_NETWORK = "TESTNET";
+      const testnetConfig = getSep10Config();
+      expect(testnetConfig?.networkPassphrase).toBe(Networks.TESTNET);
+      expect(testnetConfig?.horizonUrl).toBe(
+        "https://horizon-testnet.stellar.org",
+      );
+    });
   });
 
   describe("GET /api/sep10", () => {

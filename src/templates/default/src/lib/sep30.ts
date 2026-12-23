@@ -3,7 +3,7 @@
  *
  * https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0030.md
  *
- * Implements the dApp/client side: discovery via `stellar.toml`, registering
+ * Implements the dApp/client side: discovery via `stellar.toml` (resolved through `sep1.ts`), registering
  * an account with a recovery server, and requesting recovery signatures.
  *
  * Routes, as defined by SEP-30:
@@ -21,7 +21,7 @@
  * Authenticated calls send the SEP-10 / SEP-45 JWT as a Bearer token.
  */
 
-import { StellarToml } from '@stellar/stellar-sdk';
+import { fetchStellarToml } from './sep1';
 
 export interface Sep30RecoveryServer {
   /** Base URL of the SEP-30 recovery server (from `RECOVERY_SIGNER` in stellar.toml). */
@@ -120,7 +120,7 @@ export async function discoverSep30RecoveryServer(
   homeDomain: string,
   opts: { allowHttp?: boolean } = {},
 ): Promise<Sep30RecoveryServer> {
-  const toml = await StellarToml.Resolver.resolve(homeDomain, {
+  const toml = await fetchStellarToml(homeDomain, {
     allowHttp: opts.allowHttp,
   });
   const serverUrl = toml.RECOVERY_SIGNER as string | undefined;
