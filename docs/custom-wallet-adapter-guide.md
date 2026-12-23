@@ -93,6 +93,34 @@ given must satisfy the same `ModuleInterface`, so adding a new wallet is
 purely a matter of writing one that does, then adding it to the `modules`
 array in `stellar-wallet-kit.ts`.
 
+### Connect modal gesture preservation and retry backoff
+
+When a user triggers `connect()` (with no explicit `walletId`),
+`WalletProvider` opens the wallet selection modal immediately — synchronously
+once the lazy kit module has been loaded — without sleeping for any retry
+backoff first. That preserves the browser's transient user activation (user
+gesture) for the modal.
+
+Exponential retry backoff (`1s → 3s → 9s → …`, capped at `30s`) applies only
+to the actual connection attempt (`setWallet()` and `getAddress()`) inside
+`onWalletSelected` after the user picks a wallet, as well as to direct
+`connect(walletId)` calls. Because `@creit.tech/stellar-wallets-kit`'s
+`openModal()` invokes `onWalletSelected` from a DOM event listener without
+awaiting it, `WalletProvider` wraps the `onWalletSelected` callback in its own
+`try`/`catch` so errors thrown by a module's `getAddress()` (user rejection,
+locked hardware device, missing extension, RPC failure) are logged and counted
+toward the backoff counter instead of escaping as unhandled rejections. A
+successful connection or an explicit `disconnect()` resets the counter back to
+zero so the next session connects without delay.
+
+For custom adapter authors:
+- Always throw a descriptive `Error` from `getAddress()` when a connection
+  fails so `WalletProvider` can catch it and advance the backoff counter.
+- Do not assume `getAddress()` runs in the same synchronous turn as the
+  initial "Connect" button click on retries — after a prior failure,
+  `WalletProvider` awaits the backoff delay before calling `setWallet()` and
+  `getAddress()`.
+
 ## The `ModuleInterface`
 
 From `@creit.tech/stellar-wallets-kit`'s `types.d.ts`:
