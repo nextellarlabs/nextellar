@@ -243,7 +243,7 @@ Beyond dependency management:
 1. **Code Review** - All PRs require review
 2. **Testing** - Full test coverage maintained
 3. **SAST** - Static analysis via CodeQL
-4. **Secrets** - Never commit credentials (git-secrets enabled)
+4. **Secrets** - Never commit credentials (checked in CI by TruffleHog and `scripts/scan-stellar-secrets.mjs`; `git-secrets` is not used)
 5. **Validation** - Input validation on all entry points
 6. **Dependencies** - Minimize external dependencies
 7. **Pinning** - Use exact versions for production
@@ -345,15 +345,16 @@ Added to `package.json`:
 
 ## Secret Scanning
 
-In addition to dependency vulnerabilities, CI scans every push to `main` and every pull request for **accidentally committed secrets** (API keys, private keys, access tokens, etc.) using [TruffleHog](https://github.com/trufflesecurity/trufflehog).
+In addition to dependency vulnerabilities, CI scans pushes and pull requests to `main` and `develop` for **accidentally committed secrets** (API keys, Stellar `S...` secret seeds, private keys, access tokens, etc.) using [TruffleHog](https://github.com/trufflesecurity/trufflehog) alongside `scripts/scan-stellar-secrets.mjs`.
 
 **Workflow:** `.github/workflows/secret-scanning.yml`
 
 **How it works:**
-- On a pull request, only the commits introduced by that PR are scanned (`base` = the PR's base commit, `head` = the PR's head commit) — pre-existing history is not re-flagged on every run.
-- On a direct push to `main`, the pushed commit range is scanned.
-- `--only-verified` restricts findings to secrets TruffleHog has actively verified against the issuing service (e.g. confirmed a live AWS key actually authenticates), which keeps the check low-noise — it will not fail the build on a string that merely *looks* like a key.
-- `--fail` causes the job (and therefore the check) to fail if any verified secret is found, blocking the PR from being merged until it's addressed.
+- On a pull request (`main` or `develop`), only the commits introduced by that PR are scanned (`base` = the PR's base commit, `head` = the PR's head commit), so pre-existing history is not re-flagged on every run.
+- On a direct push to `main` or `develop`, the pushed commit range is scanned (falling back to tracked files when no base commit exists, such as `workflow_dispatch`).
+- `--only-verified` restricts TruffleHog findings to credentials actively verified against the issuing service, keeping third-party checks low-noise.
+- `scripts/scan-stellar-secrets.mjs` covers offline 56-character `S...` Stellar secret seeds that TruffleHog `--only-verified` cannot verify, checking SEP-0023 Base32 encoding, version byte (`18 << 3`), and CRC16-XModem checksums to filter false positives.
+- Publicly documented spec vectors (such as SEP-0005 examples) live in `scripts/stellar-secret-allowlist.json` with a recorded reason; any other valid `S...` seed fails the job and blocks merge.
 
 **If the check fails:**
 1. Read the job log for the flagged file, line, and detector type.
@@ -361,7 +362,7 @@ In addition to dependency vulnerabilities, CI scans every push to `main` and eve
 3. Remove the secret from the current commit (amend or a new commit) and, if it was pushed to a shared branch, treat the exposure as already public: rotating the credential is the actual fix, not just deleting the line.
 4. Add the credential to `.env` / your secret manager instead, and confirm `.env*` is covered by `.gitignore`.
 
-**Local prevention:** the pre-commit hook (see [CONTRIBUTING.md](./CONTRIBUTING.md)) does not run a secret scan — it only lints and formats staged files. Avoid staging real credentials at all; use `.env.local` (already gitignored) for anything sensitive during local development.
+**Local prevention:** `git-secrets` is not used in this repository, and the pre-commit hook (see [CONTRIBUTING.md](./CONTRIBUTING.md)) only lints and formats staged files. Run `node scripts/scan-stellar-secrets.mjs` locally before pushing, and keep real credentials in `.env.local` (already gitignored).
 
 For step-by-step procedures on rotating leaked or expiring wallet keys, RPC endpoints, and anchor API credentials, see [Secret Rotation Guidance](./docs/secret-rotation.md).
 

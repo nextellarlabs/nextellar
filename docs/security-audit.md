@@ -8,21 +8,20 @@ Nextellar uses automated CI/CD workflows to continuously audit dependencies and 
 
 ### CI Workflows
 
-Three GitHub Actions workflows handle security:
+Five GitHub Actions workflows and configurations handle security:
 
 #### 1. **Dependency Audit** (`.github/workflows/audit.yml`)
 
 **When it runs:**
-- On every push to `main` and `develop`
-- On every pull request modifying `package.json`
+- On pushes to `main` and `develop` touching root `package.json` / `package-lock.json`, `src/templates/**/package.json` / `src/templates/**/package-lock.json`, or `.github/workflows/audit.yml`
+- On pull requests to `main` and `develop` touching root `package.json` / `package-lock.json` or `src/templates/**/package.json` / `src/templates/**/package-lock.json`
 - Daily at 2 AM UTC
 - Manual trigger via workflow dispatch
 
 **What it does:**
-- Runs `npm audit` with severity filtering
-- Checks for vulnerable transitive dependencies
-- Runs CodeQL static analysis
-- Comments on PRs with vulnerability summary
+- Runs `npm audit --omit=dev` across the root package and every template manifest in `src/templates/` (`node scripts/audit-all-packages.mjs`)
+- Checks transitive production dependencies and license compliance
+- Comments on PRs with total and per-package vulnerability counts
 - Uploads JSON reports as artifacts
 - Enforces severity gates (see below)
 
@@ -35,7 +34,18 @@ Three GitHub Actions workflows handle security:
 | **Moderate** | ⚠️ Allow merge, 30-day remediation | Warn |
 | **Low** | ℹ️ Log for tracking | Pass |
 
-#### 2. **Dependency Updates** (`.github/workflows/dependencies.yml`)
+#### 2. **CodeQL Analysis** (`.github/workflows/codeql.yml`)
+
+**When it runs:**
+- On pushes and pull requests to `main` and `develop` touching `bin/**`, `src/**`, `scripts/**`, `package.json`, `package-lock.json`, `tsconfig*.json`, `eslint.config.mjs`, or `.github/workflows/codeql.yml`
+- Weekly on Monday at 3 AM UTC
+- Manual trigger via workflow dispatch
+
+**What it does:**
+- Runs `npm ci` and `npm run build` (without `continue-on-error`) so broken builds fail fast
+- Runs GitHub CodeQL (`security-and-quality`) on source-only PRs as well as dependency changes
+
+#### 3. **Dependency Updates** (`.github/workflows/dependencies.yml`)
 
 **When it runs:**
 - On pull requests with dependency changes
@@ -43,7 +53,7 @@ Three GitHub Actions workflows handle security:
 - Adds comments with guidelines
 - Auto-merges security-related updates from Dependabot
 
-#### 3. **Dependabot Configuration** (`.github/dependabot.yml`)
+#### 4. **Dependabot Configuration** (`.github/dependabot.yml`)
 
 **Automated updates for:**
 - NPM dependencies (weekly, Monday 3 AM UTC)
@@ -52,7 +62,7 @@ Three GitHub Actions workflows handle security:
 - Security updates merged automatically
 - Manual review required for feature updates
 
-#### 4. **Secret Scanning** (`.github/workflows/secret-scanning.yml`)
+#### 5. **Secret Scanning** (`.github/workflows/secret-scanning.yml`)
 
 **When it runs:** every push to `main` and every pull request.
 
@@ -60,20 +70,47 @@ Three GitHub Actions workflows handle security:
 
 ## Scaffolded App Security Headers
 
-Every generated app template (`default`, `defi`, `minimal`, `js-template`, `js-defi`) ships a `next.config` with a `headers()` function setting a Content-Security-Policy and related security headers by default, so a project scaffolded with `nextellar` doesn't start with no security headers at all.
+Every generated app template (`default`, `defi`, `minimal`, `js-template`, `js-defi`, `js-minimal`) ships a `next.config` with a `headers()` function setting a Content-Security-Policy and related security headers by default, so a project scaffolded with `nextellar` doesn't start with no security headers at all.
 
 **Headers set:** `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation denied).
 
-**Documented trade-offs** (also inline as comments above `CSP_DIRECTIVES` in each template's config):
+**Policy trade-offs**
 
 | Directive | Choice | Why | Cost |
 |-----------|--------|-----|------|
 | `script-src` | `'self' 'unsafe-inline'` | Next.js injects small inline hydration/bootstrap scripts that aren't compatible with a strict nonce-less CSP out of the box | Weakens XSS protection somewhat — a nonce-based CSP (Next.js docs: middleware + `nonce`) is strictly better but requires per-project wiring, so it's left as a documented upgrade path rather than the default |
-| `connect-src` | Explicit Horizon/Soroban mainnet + testnet URLs, explicit `relay.walletconnect.com`/`relay.walletconnect.org` (https and wss), plus a broader `wss:` | The app needs to reach Stellar RPC endpoints, and the WalletConnect adapter (`@creit.tech/stellar-wallets-kit` → `@walletconnect/core`) opens a websocket to one of these two relay origins to carry signing requests (#1261); an unlisted origin is silently blocked by the browser | If you point at a custom/self-hosted RPC provider, you must add its origin yourself — this is not auto-detected |
+| `connect-src` | Explicit Horizon/Soroban mainnet + testnet URLs, explicit `relay.walletconnect.com`/`relay.walletconnect.org` (https and wss), plus a broader `wss:` | The app needs to reach Stellar RPC endpoints, and the WalletConnect adapter (`@creit.tech/stellar-wallets-kit` → `@walletconnect/core`) opens a websocket to one of these two relay origins to carry signing requests (#1261); an unlisted origin is silently blocked by the browser | Additional origins must be configured before building (see below) |
 | `img-src` | `'self' data: blob: https:` | Wallet icons come from many different wallet providers' own CDNs, and `@creit.tech/stellar-wallets-kit` renders some icons as data URIs | Broader than a tight allowlist — acceptable since images can't execute script, unlike `script-src` |
+| `frame-src` | `'self'` plus configured anchors | Allows SEP-24 interactive flows | Only trust anchors that may embed content in your app |
 | `frame-ancestors` | `'none'` | Blocks the app from being iframed elsewhere (clickjacking protection) | Breaks intentionally-embedded use cases; change to a specific allowlist if you need to embed the app |
 
 These are conservative production-safe defaults, not a hardened maximum-security policy — projects with stricter requirements (e.g. no inline scripts at all) should adopt a nonce-based CSP after scaffolding.
+
+### Anchors and custom networks
+
+All six configs use `src/templates/security-headers.cjs`. The CLI copies it
+beside the generated app's Next.js config, including for the full templates.
+Set these values in the app's `.env.local` or deployment build environment:
+
+```dotenv
+CSP_ANCHOR_ORIGINS=https://anchor.example,https://api.anchor.example,https://kyc.example
+NEXT_PUBLIC_HORIZON_URL=https://horizon.example
+NEXT_PUBLIC_SOROBAN_URL=https://rpc.example/soroban
+CSP_NETWORK_ORIGINS=https://other-horizon.example,https://other-rpc.example:8443
+```
+
+- List each trusted origin for SEP-1 discovery (`/.well-known/stellar.toml`),
+  anchor APIs and SEP-24 interactive frames, including any redirect destinations.
+  Each anchor gets both `connect-src` and `frame-src`. With an empty list,
+  frames are limited to the app's own origin.
+- Horizon and Soroban URLs add connection permissions only. For networks
+  added in the browser, list the origins of their `horizonUrl` and `sorobanUrl`
+  in `CSP_NETWORK_ORIGINS`. Browser settings cannot change a delivered header.
+- Use comma-separated HTTP(S) URLs, preferably HTTPS. Only scheme, host and
+  port are retained. Paths do not restrict access. Invalid entries, wildcards
+  and URLs containing credentials are ignored. Keep secrets out of public URLs.
+- Restart development or rebuild and redeploy production after changes.
+  Next.js resolves `headers()` at build time for production.
 
 ## Running Audits Locally
 
@@ -236,12 +273,14 @@ See [SECURITY.md](../SECURITY.md) for complete policy details including:
 
 ## CodeQL Analysis
 
-Static code analysis runs automatically to find:
+Static code analysis runs in its own workflow (`.github/workflows/codeql.yml`) whenever source paths (`bin/**`, `src/**`, `scripts/**`), TypeScript/ESLint build configs, or dependency manifests change on `main`/`develop` pushes and pull requests (plus weekly scheduled scans and `workflow_dispatch`) to find:
 - SQL injection vulnerabilities
 - Cross-site scripting (XSS)
 - Sensitive data leaks
 - Unsafe deserialization
 - And more
+
+The CodeQL workflow executes `npm run build` without `continue-on-error` so broken builds cannot silently produce incomplete static-analysis results.
 
 **Results visible at:** Settings > Code security > Code scanning
 
