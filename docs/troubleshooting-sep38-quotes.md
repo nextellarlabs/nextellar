@@ -122,3 +122,70 @@ response. This is a server-side anchor bug, not a client misconfiguration.
    different JSON shape) produces exactly this symptom.
 2. If the URL is correct, this is the anchor's bug to fix — report it with
    the exact request made and the raw response body.
+
+---
+
+## 6. Both sellAmount and buyAmount were provided (#1427)
+
+### Error Message
+```text
+fetchSep38IndicativePrice: provide sellAmount or buyAmount, not both.
+fetchSep38FirmQuote: provide sellAmount or buyAmount, not both.
+```
+
+### Cause
+SEP-38 requires the client to specify exactly one side of the trade. Supplying
+both is rejected client-side before any network call is made — the server
+would reject it too, but the client check gives a clearer error.
+
+### Fix / Resolution
+Remove one of the two amounts. Use `sellAmount` when you know how much the
+user is selling; use `buyAmount` when you know how much the user wants to
+receive.
+
+---
+
+## 7. Firm quote asset or amount mismatch (#1427)
+
+### Error Message
+```text
+fetchSep38FirmQuote: server returned sell_asset "…" but "…" was requested.
+fetchSep38FirmQuote: server returned buy_asset "…" but "…" was requested.
+fetchSep38FirmQuote: server response is missing sell_amount or buy_amount.
+```
+
+### Cause
+The quote server returned a response whose `sell_asset`, `buy_asset`,
+`sell_amount`, or `buy_amount` does not match the values in the request. This
+is treated as a server-side protocol violation — using such a quote in a
+subsequent transaction would transfer the wrong asset or amount.
+
+### Fix / Resolution
+1. Verify you're sending the correct asset identifiers in `<scheme>:<identifier>`
+   form (e.g. `iso4217:USD`, `stellar:USDC:GISSUER…`).
+2. If the identifiers are correct, this is the anchor's bug — report it with
+   the exact request and raw response.
+
+---
+
+## 8. Firm quote was already expired when returned (#1427)
+
+### Error Message
+```text
+fetchSep38FirmQuote: server returned a quote that has already expired (expires_at: "…").
+fetchSep38FirmQuote: server returned an invalid expires_at value: "…".
+```
+
+### Cause
+The quote server returned an `expires_at` timestamp that is either already in
+the past or is not a valid ISO 8601 date string. Using such a quote in a
+transaction would cause the anchor to reject it at execution time.
+
+### Fix / Resolution
+1. If `expires_at` is in the past, this is usually a misconfigured clock on
+   the anchor's server. Report it with the response body and your local
+   system time.
+2. If `expires_at` is not a valid date, this is a server-side bug — report
+   the raw response.
+3. As a workaround, request a fresh quote immediately before submitting a
+   transaction rather than caching quotes for reuse.

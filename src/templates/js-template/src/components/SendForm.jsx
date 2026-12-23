@@ -31,8 +31,8 @@ export default function SendForm() {
       ? 'Enter a valid Stellar public key (starts with G).'
       : null;
   const amountError =
-    amount.length > 0 && (!Number.isFinite(Number(amount)) || Number(amount) <= 0)
-      ? 'Enter an amount greater than 0.'
+    amount.length > 0 && (!/^\d+(?:\.\d{1,7})?$/.test(amount) || Number(amount) <= 0)
+      ? 'Enter a positive amount with no more than 7 decimal places.'
       : null;
 
   const canSubmit =

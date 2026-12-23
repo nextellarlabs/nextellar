@@ -25,7 +25,13 @@ export function generateTransactionsCSV(items: OperationItem[]): string {
   const rows = items.map((item) => {
     const op = item as unknown as Record<string, unknown>;
     const amount = typeof op.amount === 'string' ? op.amount : '';
-    const asset = getAssetLabel(item);
+    const assetIssuer = typeof op.asset_issuer === 'string' ? op.asset_issuer : '';
+    const asset =
+      op.asset_type === 'native'
+      || typeof op.asset_code !== 'string'
+      || !assetIssuer
+      ? getAssetLabel(item)
+      : `${op.asset_code}:${assetIssuer}`;
     const from = typeof op.from === 'string' ? op.from : (item.source_account || '');
     const to = typeof op.to === 'string' ? op.to : '';
     const txHash = typeof op.transaction_hash === 'string' ? op.transaction_hash : '';
@@ -41,7 +47,11 @@ export function generateTransactionsCSV(items: OperationItem[]): string {
       to,
       txHash,
       status,
-    ].map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',');
+    ].map((val) => {
+      const value = String(val);
+      const safeValue = /^[=+\-@]/.test(value) ? `'${value}` : value;
+      return `"${safeValue.replace(/"/g, '""')}"`;
+    }).join(',');
   });
 
   return [headers.join(','), ...rows].join('\n');
@@ -51,14 +61,23 @@ export function exportTransactionsToCSV(items: OperationItem[], filename = 'stel
   if (typeof window === 'undefined' || items.length === 0) return;
   const csvContent = generateTransactionsCSV(items);
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', filename);
   link.style.visibility = 'hidden';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  const url = URL.createObjectURL(blob);
+  try {
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    try {
+      if (link.parentNode === document.body) {
+        document.body.removeChild(link);
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
 }
 
 

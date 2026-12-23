@@ -1,41 +1,127 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useSorobanContract } from '@/hooks/useSorobanContract';
+import {
+  useSorobanContract,
+  isValidContractId,
+} from '@/hooks/useSorobanContract';
 import { CounterClient, CONTRACTS } from '@/lib/contracts';
 
-export default function CounterDemo() {
+export function ContractSetupHint({
+  contractName = 'Counter',
+  envVar = 'NEXT_PUBLIC_COUNTER_CONTRACT_ID',
+  contractId,
+  reason,
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-indigo-950 p-4">
+      <div
+        className="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 max-w-md w-full"
+        role="status"
+      >
+        <h1 className="text-3xl font-bold text-center mb-2 text-gray-900 dark:text-white">
+          {contractName} Contract Demo
+        </h1>
+        <p className="text-center text-gray-600 dark:text-gray-400 mb-6">
+          Contract not configured yet
+        </p>
+
+        <div className="mb-6 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+          <p className="text-sm font-medium text-amber-900 dark:text-amber-200 mb-2">
+            Deploy your Soroban contract and set{' '}
+            <code className="font-mono text-xs bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 rounded">
+              {envVar}
+            </code>{' '}
+            in <code className="font-mono text-xs">.env.local</code>.
+          </p>
+          {reason && (
+            <p className="text-xs text-amber-800 dark:text-amber-300 mt-2">
+              {reason}
+            </p>
+          )}
+        </div>
+
+        <ol className="text-sm text-gray-700 dark:text-gray-300 space-y-2 list-decimal list-inside mb-6">
+          <li>
+            Build and deploy with{' '}
+            <code className="font-mono text-xs bg-gray-100 dark:bg-gray-900 px-1.5 py-0.5 rounded">
+              stellar contract deploy
+            </code>
+          </li>
+          <li>
+            Add{' '}
+            <code className="font-mono text-xs bg-gray-100 dark:bg-gray-900 px-1.5 py-0.5 rounded">
+              {envVar}=C...
+            </code>{' '}
+            to <code className="font-mono text-xs">.env.local</code>
+          </li>
+          <li>Restart the development server</li>
+        </ol>
+
+        <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
+          <p className="text-xs text-gray-600 dark:text-gray-400 mb-2">
+            Current Contract ID:
+          </p>
+          <p className="text-xs font-mono text-gray-700 dark:text-gray-300 break-all bg-gray-50 dark:bg-gray-900 p-2 rounded">
+            {contractId || '(empty)'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function CounterDemo({
+  contractId = CONTRACTS.COUNTER,
+} = {}) {
   const [count, setCount] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [initialized, setInitialized] = useState(false);
 
   const contract = useSorobanContract({
-    contractId: CONTRACTS.COUNTER,
+    contractId,
     network: 'TESTNET',
   });
 
+  const contractConfigured =
+    isValidContractId(contractId) && contract.isConfigured !== false;
+
   const client = new CounterClient(contract);
 
-  // Initialize counter on mount
+  // Load current counter value on mount when a valid contract ID is configured
   useEffect(() => {
-    const init = async () => {
+    if (!contractConfigured) {
+      return;
+    }
+
+    const loadCount = async () => {
       try {
         setLoading(true);
-        await client.initialize({ initial_count: 0 });
         const currentCount = await client.getCount();
         setCount(currentCount);
         setInitialized(true);
         setError(null);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to initialize counter');
+        setError(err instanceof Error ? err.message : 'Failed to load counter');
       } finally {
         setLoading(false);
       }
     };
 
-    init();
-  }, []);
+    loadCount();
+  }, [contractConfigured]);
+
+  if (!contractConfigured) {
+    return (
+      <ContractSetupHint
+        contractName="Counter"
+        envVar="NEXT_PUBLIC_COUNTER_CONTRACT_ID"
+        contractId={contractId}
+        reason={contract.error?.message}
+      />
+    );
+  }
 
   const fetchCount = async () => {
     try {
@@ -116,7 +202,7 @@ export default function CounterDemo() {
         {!initialized && (
           <div className="mb-6 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg" role="status">
             <p className="text-sm text-blue-700 dark:text-blue-300">
-              Initializing contract... Please make sure your contract ID is set in the environment.
+              Loading contract state... Please make sure your contract is deployed and initialized.
             </p>
           </div>
         )}
@@ -199,7 +285,7 @@ export default function CounterDemo() {
             Contract ID:
           </p>
           <p className="text-xs font-mono text-gray-700 dark:text-gray-300 break-all bg-gray-50 dark:bg-gray-900 p-2 rounded">
-            {CONTRACTS.COUNTER}
+            {contractId}
           </p>
         </div>
       </div>

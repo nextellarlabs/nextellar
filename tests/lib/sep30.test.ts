@@ -2,59 +2,281 @@ import { StellarToml } from "@stellar/stellar-sdk";
 import {
   discoverSep30RecoveryServer,
   registerSep30Account,
+  updateSep30Account,
   recoverSep30Account,
+  signSep30Transaction,
 } from "../../src/templates/default/src/lib/sep30";
 
 const mockResolve = jest.spyOn(StellarToml.Resolver, "resolve");
 
-describe("sep30 (#1052)", () => {
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: "",
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as unknown as Response;
+}
+
+const TEST_IDENTITY = {
+  role: "owner",
+  auth_methods: [{ type: "stellar_address", value: "GSIGNER1" }],
+};
+
+describe("sep30 (#1052, #1425)", () => {
   beforeEach(() => {
     mockResolve.mockReset();
     global.fetch = jest.fn();
   });
 
-  it("discovers RECOVERY_SIGNER from stellar.toml", async () => {
-    mockResolve.mockResolvedValue({
-      RECOVERY_SIGNER: "https://recovery.example.org",
-      SIGNING_KEY: "G_SIGNER",
-    } as never);
+  // ── Discovery ───────────────────────────────────────────────────────────────
 
-    const result = await discoverSep30RecoveryServer("example.com");
-    expect(result.serverUrl).toBe("https://recovery.example.org");
-    expect(result.signingKey).toBe("G_SIGNER");
+  describe("discoverSep30RecoveryServer", () => {
+    it("discovers RECOVERY_SIGNER from stellar.toml", async () => {
+      mockResolve.mockResolvedValue({
+        RECOVERY_SIGNER: "https://recovery.example.org",
+        SIGNING_KEY: "G_SIGNER",
+      } as never);
+
+      const result = await discoverSep30RecoveryServer("example.com");
+      expect(result.serverUrl).toBe("https://recovery.example.org");
+      expect(result.signingKey).toBe("G_SIGNER");
+    });
+
+    it("throws when RECOVERY_SIGNER is absent", async () => {
+      mockResolve.mockResolvedValue({} as never);
+      await expect(discoverSep30RecoveryServer("example.com")).rejects.toThrow(
+        /RECOVERY_SIGNER/,
+      );
+    });
   });
 
-  it("registers recovery signers via POST", async () => {
-    (global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({}),
+  // ── registerSep30Account ────────────────────────────────────────────────────
+
+  describe("registerSep30Account", () => {
+    it("calls POST /accounts/{address} with the identities body", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(jsonResponse({}));
+
+      await registerSep30Account({
+        serverUrl: "https://recovery.example.org",
+        accountId: "G_ACCOUNT",
+        authToken: "jwt-token",
+        identities: [TEST_IDENTITY],
+      });
+
+      const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [
+        string,
+        RequestInit & { headers: Headers },
+      ];
+      expect(url).toBe("https://recovery.example.org/accounts/G_ACCOUNT");
+      expect(init.method).toBe("POST");
+      expect(init.headers.get("Authorization")).toBe("Bearer jwt-token");
+      expect(JSON.parse(init.body as string)).toEqual({
+        identities: [TEST_IDENTITY],
+      });
     });
 
-    await registerSep30Account({
-      serverUrl: "https://recovery.example.org",
-      accountId: "G_ACCOUNT",
-      authToken: "jwt-token",
-      signers: ["G_SIGNER_1"],
+    it("percent-encodes the account ID in the URL path", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(jsonResponse({}));
+
+      // Stellar G-addresses are base32 and won't contain special chars in
+      // practice, but the encoding must still round-trip correctly.
+      await registerSep30Account({
+        serverUrl: "https://recovery.example.org",
+        accountId: "GACCOUNT+TEST",
+        authToken: "jwt",
+        identities: [TEST_IDENTITY],
+      });
+
+      const [url] = (global.fetch as jest.Mock).mock.calls[0] as [string];
+      expect(url).toBe("https://recovery.example.org/accounts/GACCOUNT%2BTEST");
     });
 
-    expect(global.fetch).toHaveBeenCalledWith(
-      "https://recovery.example.org/accounts/G_ACCOUNT/signers",
-      expect.objectContaining({ method: "POST" }),
-    );
+    it("sets Authorization and Content-Type headers", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(jsonResponse({}));
+
+      await registerSep30Account({
+        serverUrl: "https://recovery.example.org",
+        accountId: "GACCOUNT",
+        authToken: "sep10-jwt",
+        identities: [TEST_IDENTITY],
+      });
+
+      const [, init] = (global.fetch as jest.Mock).mock.calls[0] as [
+        string,
+        RequestInit & { headers: Headers },
+      ];
+      expect(init.headers.get("Authorization")).toBe("Bearer sep10-jwt");
+      expect(init.headers.get("Content-Type")).toBe("application/json");
+    });
+
+    it("rejects http:// server URLs", async () => {
+      await expect(
+        registerSep30Account({
+          serverUrl: "http://recovery.example.org",
+          accountId: "GACCOUNT",
+          authToken: "jwt",
+          identities: [TEST_IDENTITY],
+        }),
+      ).rejects.toThrow(/must use https/);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it("allows http:// when allowHttp is true", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(jsonResponse({}));
+
+      await expect(
+        registerSep30Account({
+          serverUrl: "http://recovery.example.org",
+          accountId: "GACCOUNT",
+          authToken: "jwt",
+          identities: [TEST_IDENTITY],
+          allowHttp: true,
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it("throws Sep30 error on non-2xx response", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({ error: "unauthorized" }, 401),
+      );
+
+      await expect(
+        registerSep30Account({
+          serverUrl: "https://recovery.example.org",
+          accountId: "GACCOUNT",
+          authToken: "bad-jwt",
+          identities: [TEST_IDENTITY],
+        }),
+      ).rejects.toThrow(/SEP-30 request failed \(401\)/);
+    });
   });
 
-  it("requests recovery transaction from server", async () => {
-    (global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({ transaction: "AAAA..." }),
+  // ── signSep30Transaction ────────────────────────────────────────────────────
+
+  describe("signSep30Transaction", () => {
+    it("calls POST /accounts/{address}/sign/{signing_address} with JWT", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({ signature: "SIG", network_passphrase: "Test SDF" }),
+      );
+
+      const result = await signSep30Transaction({
+        serverUrl: "https://recovery.example.org",
+        accountId: "GACCOUNT",
+        signingAddress: "GSIGNING",
+        transaction: "AAAA...",
+        authToken: "sep10-jwt",
+      });
+
+      const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [
+        string,
+        RequestInit & { headers: Headers },
+      ];
+      expect(url).toBe(
+        "https://recovery.example.org/accounts/GACCOUNT/sign/GSIGNING",
+      );
+      expect(init.method).toBe("POST");
+      expect(init.headers.get("Authorization")).toBe("Bearer sep10-jwt");
+      expect(JSON.parse(init.body as string)).toEqual({
+        transaction: "AAAA...",
+      });
+      expect(result.signature).toBe("SIG");
     });
 
-    const result = await recoverSep30Account({
-      serverUrl: "https://recovery.example.org",
-      accountId: "G_ACCOUNT",
-      recoveryToken: "share-token",
+    it("percent-encodes both account ID and signing address in the path", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({ signature: "SIG", network_passphrase: "Test SDF" }),
+      );
+
+      await signSep30Transaction({
+        serverUrl: "https://recovery.example.org",
+        accountId: "GACCOUNT+1",
+        signingAddress: "GSIGNING+2",
+        transaction: "XDR",
+        authToken: "jwt",
+      });
+
+      const [url] = (global.fetch as jest.Mock).mock.calls[0] as [string];
+      expect(url).toBe(
+        "https://recovery.example.org/accounts/GACCOUNT%2B1/sign/GSIGNING%2B2",
+      );
     });
 
-    expect(result.transaction).toBe("AAAA...");
+    it("rejects http:// server URLs", async () => {
+      await expect(
+        signSep30Transaction({
+          serverUrl: "http://recovery.example.org",
+          accountId: "GACCOUNT",
+          signingAddress: "GSIGNING",
+          transaction: "XDR",
+          authToken: "jwt",
+        }),
+      ).rejects.toThrow(/must use https/);
+    });
+  });
+
+  // ── updateSep30Account ──────────────────────────────────────────────────────
+
+  describe("updateSep30Account", () => {
+    it("calls PUT /accounts/{address} with the identities body", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(jsonResponse({}));
+
+      await updateSep30Account({
+        serverUrl: "https://recovery.example.org",
+        accountId: "GACCOUNT",
+        authToken: "jwt",
+        identities: [TEST_IDENTITY],
+      });
+
+      const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [
+        string,
+        RequestInit,
+      ];
+      expect(url).toBe("https://recovery.example.org/accounts/GACCOUNT");
+      expect(init.method).toBe("PUT");
+    });
+  });
+
+  // ── recoverSep30Account ─────────────────────────────────────────────────────
+
+  describe("recoverSep30Account", () => {
+    it("requests a signature, since SEP-30 has no recover endpoint", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({ signature: "SIG", network_passphrase: "Test SDF" }),
+      );
+
+      const result = await recoverSep30Account({
+        serverUrl: "https://recovery.example.org",
+        accountId: "GACCOUNT",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
+        authToken: "identity-jwt",
+      });
+
+      const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [
+        string,
+        RequestInit & { headers: Headers },
+      ];
+      expect(url).toBe(
+        "https://recovery.example.org/accounts/GACCOUNT/sign/GSIGNING",
+      );
+      expect(init.method).toBe("POST");
+      expect(init.headers.get("Authorization")).toBe("Bearer identity-jwt");
+      expect(result.signature).toBe("SIG");
+    });
+
+    it("rejects http:// server URLs", async () => {
+      await expect(
+        recoverSep30Account({
+          serverUrl: "HTTP://recovery.example.org",
+          accountId: "GACCOUNT",
+          signingAddress: "GSIGNING",
+          transaction: "XDR",
+          authToken: "jwt",
+        }),
+      ).rejects.toThrow(/must use https/);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
   });
 });

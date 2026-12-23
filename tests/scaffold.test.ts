@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import fs from "fs-extra";
 import os from "os";
+import { createHash } from "node:crypto";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -119,6 +120,24 @@ describe("scaffold integration", () => {
 
     const target = path.join(parent, appName);
     expect(await fs.pathExists(target)).toBe(true);
+    const config = await fs.readJson(
+      path.join(target, ".nextellar/config.json"),
+    );
+
+    expect(config.templateHashes).toBeDefined();
+    expect(config.templateHashes["lib/stellar-wallet-kit.ts"]).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+
+    const generatedFile = await fs.readFile(
+      path.join(target, "src/lib/stellar-wallet-kit.ts"),
+    );
+
+    const expectedHash = createHash("sha256")
+      .update(generatedFile)
+      .digest("hex");
+
+    expect(config.fileHashes["lib/stellar-wallet-kit.ts"]).toBe(expectedHash);
 
     // README should have app name substituted
     const readme = await fs.readFile(path.join(target, "README.md"), "utf8");
@@ -178,7 +197,9 @@ describe("scaffold integration", () => {
       path.join(target, "src/lib/stellar-wallet-kit.ts"),
       "utf8",
     );
-    expect(kitFile).toContain("network: ('PUBLIC' as string) === 'PUBLIC'");
+    expect(kitFile).toContain(
+      "const targetNetwork = network || (('PUBLIC' as string) === 'PUBLIC' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET);",
+    );
   });
 
   test("uses the default TypeScript template when no template is provided", async () => {

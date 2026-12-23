@@ -57,9 +57,12 @@ export function useSorobanContract(opts) {
         network = 'TESTNET',
     } = opts;
 
-    if (!isValidContractId(contractId)) {
-        throw new Error(`Invalid Soroban contract ID: "${contractId}". Must be a valid StrKey-encoded contract address (56 characters, starting with "C"). Did you forget to set your contract ID in .env.local?`);
-    }
+    const invalidContractIdError = useMemo(() => {
+        if (isValidContractId(contractId)) {
+            return null;
+        }
+        return new Error(`Invalid Soroban contract ID: "${contractId}". Must be a valid StrKey-encoded contract address (56 characters, starting with "C"). Did you forget to set your contract ID in .env.local?`);
+    }, [contractId]);
 
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -158,6 +161,10 @@ export function useSorobanContract(opts) {
     }, [contractId, networkPassphrase, toXdrValue]);
 
     const callFunction = useCallback(async (name, args = []) => {
+        if (invalidContractIdError) {
+            setError(invalidContractIdError);
+            throw invalidContractIdError;
+        }
         setLoading(true);
         setError(null);
         try {
@@ -174,9 +181,13 @@ export function useSorobanContract(opts) {
         } finally {
             setLoading(false);
         }
-    }, [rpcServer, buildTransaction, fromXdrValue]);
+    }, [invalidContractIdError, rpcServer, buildTransaction, fromXdrValue]);
 
     const simulateContractCall = useCallback(async (name, args = []) => {
+        if (invalidContractIdError) {
+            setError(invalidContractIdError);
+            throw invalidContractIdError;
+        }
         setLoading(true);
         setError(null);
         try {
@@ -194,9 +205,13 @@ export function useSorobanContract(opts) {
         } finally {
             setLoading(false);
         }
-    }, [rpcServer, buildTransaction, fromXdrValue]);
+    }, [invalidContractIdError, rpcServer, buildTransaction, fromXdrValue]);
 
     const buildInvokeXDR = useCallback(async (name, args = []) => {
+        if (invalidContractIdError) {
+            setError(invalidContractIdError);
+            throw invalidContractIdError;
+        }
         setLoading(true);
         setError(null);
         try {
@@ -208,7 +223,7 @@ export function useSorobanContract(opts) {
         } finally {
             setLoading(false);
         }
-    }, [buildTransaction]);
+    }, [invalidContractIdError, buildTransaction]);
 
     const submitInvokeWithSecret = useCallback(async (transactionXdr, secret) => {
         setLoading(true);
@@ -226,5 +241,13 @@ export function useSorobanContract(opts) {
         }
     }, [networkPassphrase, rpcServer]);
 
-    return { callFunction, simulateContractCall, buildInvokeXDR, submitInvokeWithSecret, loading, error };
+    return {
+        callFunction,
+        simulateContractCall,
+        buildInvokeXDR,
+        submitInvokeWithSecret,
+        loading,
+        error: invalidContractIdError ?? error,
+        isConfigured: invalidContractIdError === null,
+    };
 }
