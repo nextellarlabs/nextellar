@@ -14,6 +14,7 @@ const {
   detectPackageManager,
   getInstallCommand,
   runInstall,
+  formatInstallRemediation,
   networkErrorHint,
 } = await import("../src/lib/install.js");
 
@@ -64,6 +65,35 @@ describe("install utilities", () => {
 
     it("defaults to npm when no lockfiles exist", () => {
       expect(detectPackageManager("/nonexistent-path")).toBe("npm");
+    });
+  });
+
+  describe("formatInstallRemediation", () => {
+    it("uses the full nested directory relative to the current working directory", () => {
+      const target = path.resolve(process.cwd(), "packages/apps/my-app");
+      expect(formatInstallRemediation(target, "npm")).toBe(
+        "cd packages/apps/my-app\n  npm install",
+      );
+    });
+
+    it("quotes directory paths containing spaces", () => {
+      const target = path.resolve(process.cwd(), "workspace with spaces/apps/my app");
+      expect(formatInstallRemediation(target, "pnpm")).toBe(
+        'cd "workspace with spaces/apps/my app"\n  pnpm install',
+      );
+    });
+
+    it("prints the workspace-root install command for the detected package manager", () => {
+      const workspaceRoot = path.resolve(process.cwd(), "monorepo");
+      expect(formatInstallRemediation(workspaceRoot, "yarn")).toBe(
+        "cd monorepo\n  yarn install",
+      );
+    });
+
+    it("uses dot when the install directory is the current working directory", () => {
+      expect(formatInstallRemediation(process.cwd(), "bun")).toBe(
+        "cd .\n  bun install",
+      );
     });
   });
 

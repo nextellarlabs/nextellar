@@ -4,6 +4,7 @@ import pc from "picocolors";
 import { execa } from "execa";
 import {
   detectPackageManager,
+  formatInstallRemediation,
   runInstall,
   type PackageManager,
 } from "./install.js";
@@ -631,8 +632,7 @@ export async function scaffold(
       throw new Error(
         `Dependency installation failed, but your project files were created.\n` +
           `Finish setup by running:\n\n` +
-          `  cd ${workspaceInfo ? workspaceInfo.root : appName}\n` +
-          `  ${result.packageManager} install\n`,
+          `  ${formatInstallRemediation(installCwd, result.packageManager).replaceAll("\n", "\n  ")}\n`,
       );
     }
 
