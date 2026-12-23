@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 const DEFAULT_CHALLENGE_TTL_SECONDS = 300;
 const DEFAULT_JWT_TTL_SECONDS = 86400;
 const MIN_JWT_SECRET_LENGTH = 32;
-const MAX_UINT64 = 18446744073709551615n;
+const MAX_UINT64 = BigInt('18446744073709551615');
 
 export interface Sep10Config {
   serverKeypair: Keypair;
