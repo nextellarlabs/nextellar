@@ -9,7 +9,7 @@ import { MEMO_TYPES, validateMemo, type MemoType, type PaymentMemo } from '../li
 import { isValidDestinationAddress, isMuxedAddress, decodeDestinationAddress } from '../lib/muxedAccount';
 import TransactionStatusBadge from './TransactionStatusBadge';
 import MemoInput from './MemoInput';
-import { useTranslation } from '../contexts/I18nProvider';
+import { useMessageText } from '../contexts/I18nProvider';
 
 type FormState = 'idle' | 'submitting' | 'success' | 'error' | 'awaiting_sponsor';
 
@@ -54,7 +54,7 @@ function shortKey(key: string): string {
  * sponsor to sign and submit themselves (e.g. paste into their own wallet).
  */
 export default function SendForm() {
-  const { t } = useTranslation();
+  const t = useMessageText();
   const { connected, publicKey, sendPayment } = useWallet();
   const { balances } = useStellarBalances(publicKey || undefined);
   const [to, setTo] = useState('');
