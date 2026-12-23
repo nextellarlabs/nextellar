@@ -19,6 +19,7 @@
     "audit:fix": "npm audit fix",
     "audit:strict": "npm audit --audit-level=low --json > audit-report.json",
     "generate:bindings": "ts-node bin/generate-soroban-bindings.ts",
+    "contracts:test": "cd src/templates/contracts-template/contracts && cargo test",
     "clean": "rimraf dist",
     "verify:pack": "node scripts/verify-pack-contents.mjs",
     "analyze:bundles": "node scripts/analyze-template-bundles.mjs",

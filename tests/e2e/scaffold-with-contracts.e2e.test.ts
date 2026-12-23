@@ -74,5 +74,9 @@ describeE2E("e2e: --with-contracts overlay scaffold (Soroban)", () => {
       shell: true,
     });
     await execFileAsync("npm", ["run", "build"], { cwd: appDir, shell: true });
+    await execFileAsync("npm", ["run", "contracts:test"], {
+      cwd: appDir,
+      shell: true,
+    });
   });
 });

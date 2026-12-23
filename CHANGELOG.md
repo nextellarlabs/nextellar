@@ -11,6 +11,7 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Fixed
 
+- Rewrote `contracts/counter/src/lib.rs` unit tests to register `CounterContract` with `env.register` and use the generated `CounterClient` (covering `initialize`, `increment`, `decrement`, `add`, `reset`, and overflow/underflow panics), added `counter` to the `contracts-template` Cargo workspace, and wired `cargo test` into `contracts:test`. (#1381)
 - SEP-10 fallback now treats `NEXT_PUBLIC_NETWORK=PUBLIC` as mainnet (#1434).
 - Fixed the default template's SEP-10 route failing to build because of a BigInt literal.
 - Updated `WalletProvider.connect()` (`default` template) to open the wallet selection modal synchronously before applying retry backoff delays (preserving transient user activation), apply exponential backoff only to the connection attempt, and catch and count errors thrown inside `onWalletSelected` toward backoff; documented the behavior in `docs/custom-wallet-adapter-guide.md`. (#1416)

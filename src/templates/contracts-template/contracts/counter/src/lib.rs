@@ -89,10 +89,10 @@ impl CounterContract {
     /// * `env` - The contract environment
     ///
     /// # Returns
-    /// The new counter value
+    /// The new counter value. Panics with "counter overflow" instead of wrapping.
     pub fn increment(env: Env) -> i32 {
-        let current = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
-        let new_value = current + 1;
+        let current: i32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+        let new_value = current.checked_add(1).expect("counter overflow");
         env.storage().instance().set(&DataKey::Count, &new_value);
         Self::extend_instance_ttl(&env);
         new_value
@@ -106,8 +106,8 @@ impl CounterContract {
     /// # Returns
     /// The new counter value
     pub fn decrement(env: Env) -> i32 {
-        let current = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
-        let new_value = current - 1;
+        let current: i32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+        let new_value = current.checked_sub(1).expect("counter underflow");
         env.storage().instance().set(&DataKey::Count, &new_value);
         Self::extend_instance_ttl(&env);
         new_value
@@ -122,8 +122,8 @@ impl CounterContract {
     /// # Returns
     /// The new counter value
     pub fn add(env: Env, amount: i32) -> i32 {
-        let current = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
-        let new_value = current + amount;
+        let current: i32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+        let new_value = current.checked_add(amount).expect("counter overflow");
         env.storage().instance().set(&DataKey::Count, &new_value);
         Self::extend_instance_ttl(&env);
         new_value
@@ -224,6 +224,42 @@ mod tests {
         let value = client.add(&5);
         assert_eq!(value, 15);
         assert_eq!(client.get_count(), 15);
+    }
+
+    #[test]
+    #[should_panic(expected = "counter overflow")]
+    fn test_increment_overflow_panics() {
+        let env = Env::default();
+        let (client, _admin, _contract_id) = setup(&env, i32::MAX);
+
+        client.increment();
+    }
+
+    #[test]
+    #[should_panic(expected = "counter underflow")]
+    fn test_decrement_underflow_panics() {
+        let env = Env::default();
+        let (client, _admin, _contract_id) = setup(&env, i32::MIN);
+
+        client.decrement();
+    }
+
+    #[test]
+    #[should_panic(expected = "counter overflow")]
+    fn test_add_overflow_panics() {
+        let env = Env::default();
+        let (client, _admin, _contract_id) = setup(&env, i32::MAX);
+
+        client.add(&1);
+    }
+
+    #[test]
+    #[should_panic(expected = "counter overflow")]
+    fn test_add_underflow_panics() {
+        let env = Env::default();
+        let (client, _admin, _contract_id) = setup(&env, i32::MIN);
+
+        client.add(&-1);
     }
 
     #[test]
