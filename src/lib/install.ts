@@ -119,6 +119,19 @@ export function networkErrorHint(
 }
 
 /**
+ * Formats the manual recovery command for a failed dependency installation.
+ * Paths are relative to the caller's current directory and quoted when needed.
+ */
+export function formatInstallRemediation(
+  cwd: string,
+  packageManager: string,
+): string {
+  const relativeDir = path.relative(process.cwd(), cwd) || ".";
+  const quotedDir = relativeDir.includes(" ") ? JSON.stringify(relativeDir) : relativeDir;
+  return "cd " + quotedDir + "\n  " + packageManager + " install";
+}
+
+/**
  * Runs package manager installation in the specified directory
  * Streams output to console and handles errors gracefully
  */
@@ -168,10 +181,14 @@ export async function runInstall(
     // Save detailed error log
     const logPath = await saveInstallLog(cwd, error, packageManager);
 
-    // Provide helpful remediation instructions
+    // Keep this command identical to the scaffold-level install failure guidance.
     console.error("\n🔧 To resolve this issue:");
-    console.error(`   cd ${path.basename(cwd)}`);
-    console.error(`   ${command} ${args.join(" ")}`);
+    console.error(
+      formatInstallRemediation(cwd, packageManager)
+        .split("\n")
+        .map((line) => "   " + line)
+        .join("\n"),
+    );
 
     const hint = networkErrorHint(errorMessage);
     if (hint) {
