@@ -127,8 +127,10 @@ export function formatInstallRemediation(
   packageManager: string,
 ): string {
   const relativeDir = path.relative(process.cwd(), cwd) || ".";
-  const quotedDir = relativeDir.includes(" ") ? JSON.stringify(relativeDir) : relativeDir;
-  return "cd " + quotedDir + "\n  " + packageManager + " install";
+  const quotedDir = relativeDir.includes(" ")
+    ? JSON.stringify(relativeDir)
+    : relativeDir;
+  return "cd " + quotedDir + "\n" + packageManager + " install";
 }
 
 /**
