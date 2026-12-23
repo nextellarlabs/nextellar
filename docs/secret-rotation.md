@@ -40,5 +40,5 @@ If a secret key or API token is accidentally committed to version control or lea
 
 - If using a paid RPC provider (e.g., Blockdaemon, QuickNode, FastStellar):
   - Generate a new RPC endpoint URL / API token.
-  - Update `NEXT_PUBLIC_SOROBAN_RPC_URL` and `NEXT_PUBLIC_HORIZON_URL`.
+  - Update `NEXT_PUBLIC_SOROBAN_URL` and `NEXT_PUBLIC_HORIZON_URL`.
   - Disable the old token in your provider dashboard.

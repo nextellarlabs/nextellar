@@ -11,6 +11,8 @@ Pull requests that change files under `src/templates/` must add an entry under
 
 ### Fixed
 
+- SEP-10 fallback now treats `NEXT_PUBLIC_NETWORK=PUBLIC` as mainnet (#1434).
+- Fixed the default template's SEP-10 route failing to build because of a BigInt literal.
 - Updated `WalletProvider.connect()` (`default` template) to open the wallet selection modal synchronously before applying retry backoff delays (preserving transient user activation), apply exponential backoff only to the connection attempt, and catch and count errors thrown inside `onWalletSelected` toward backoff; documented the behavior in `docs/custom-wallet-adapter-guide.md`. (#1416)
 - Hardened the default template's transaction CSV export against spreadsheet formula injection, included credit-asset issuers in exported labels, and revoked download object URLs after use. (#1430)
 - Extended `stellarResultCodes` across templates with `tx_fee_bump_inner_failed`, `tx_bad_sponsorship`, `tx_bad_min_seq_age_or_gap`, `tx_malformed`, `tx_soroban_invalid`, `op_src_no_trust`, `op_src_not_authorized`, `op_under_dest_min`, `op_over_source_max`, and `op_not_supported`, added `inner_transaction` decoding for fee-bump errors, and switched `useTrustlines` to `decodeResultCodes`. (#1402)

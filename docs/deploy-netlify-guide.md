@@ -34,10 +34,11 @@ In the Netlify setup screen (or under **Site configuration** > **Environment var
 
 | Variable Name | Description | Recommended Testnet Value |
 |---|---|---|
-| `NEXT_PUBLIC_STELLAR_NETWORK` | Target Stellar network | `testnet` |
+| `NEXT_PUBLIC_NETWORK` | Target Stellar network | `TESTNET` |
 | `NEXT_PUBLIC_HORIZON_URL` | Horizon REST API endpoint | `https://horizon-testnet.stellar.org` |
-| `NEXT_PUBLIC_SOROBAN_RPC_URL` | Soroban RPC server URL | `https://soroban-testnet.stellar.org` |
-| `NEXT_PUBLIC_FRIENDBOT_URL` | Friendbot account funder URL | `https://friendbot.stellar.org` |
+| `NEXT_PUBLIC_SOROBAN_URL` | Soroban RPC server URL | `https://soroban-testnet.stellar.org` |
+
+> These are the names used by the scaffolded `.env.example` files. Coverage varies by template; see [environment-variables.md](./environment-variables.md) for which code reads each variable.
 
 ## Step 4: Deploy Site
 

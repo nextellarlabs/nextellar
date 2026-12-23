@@ -56,7 +56,7 @@ A sequence number mismatch occurs when concurrent transactions are submitted fro
 ---
 
 ### 10. How do I configure production deployments on Vercel or Netlify?
-Set `NEXT_PUBLIC_STELLAR_NETWORK=PUBLIC` and `NEXT_PUBLIC_HORIZON_URL=https://horizon.stellar.org` in your environment variables. Ensure CSP headers in `next.config.js` whitelist your Horizon and Soroban RPC endpoints.
+Set `NEXT_PUBLIC_NETWORK=PUBLIC`, `NEXT_PUBLIC_HORIZON_URL=https://horizon.stellar.org`, and `NEXT_PUBLIC_SOROBAN_URL=https://soroban.stellar.org` in your environment variables. Ensure CSP headers in `next.config.js` whitelist your Horizon and Soroban RPC endpoints.
 
 ---
 
