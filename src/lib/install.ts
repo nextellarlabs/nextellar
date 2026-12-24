@@ -5,7 +5,29 @@ import pc from "picocolors";
 import ora from "ora";
 import { printWarning } from "./feedback.js";
 
-export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
+export const SUPPORTED_PACKAGE_MANAGERS = [
+  "npm",
+  "yarn",
+  "pnpm",
+  "bun",
+] as const;
+
+export type PackageManager = (typeof SUPPORTED_PACKAGE_MANAGERS)[number];
+
+/**
+ * Normalizes and validates a package manager name.
+ * Trims surrounding whitespace, normalizes case, and throws a descriptive
+ * error listing supported values when the input is not supported.
+ */
+export function validatePackageManager(value: string): PackageManager {
+  const normalized = value.trim().toLowerCase();
+  if ((SUPPORTED_PACKAGE_MANAGERS as readonly string[]).includes(normalized)) {
+    return normalized as PackageManager;
+  }
+  throw new Error(
+    `Unsupported package manager "${value}". Supported package managers: ${SUPPORTED_PACKAGE_MANAGERS.join(", ")}.`,
+  );
+}
 
 export interface InstallOptions {
   cwd: string;
@@ -34,8 +56,8 @@ export function detectPackageManager(
   packageManager?: string,
 ): PackageManager {
   // 1. Explicit flag takes precedence
-  if (packageManager) {
-    return packageManager as PackageManager;
+  if (packageManager !== undefined) {
+    return validatePackageManager(packageManager);
   }
 
   // 2. Check npm_config_user_agent (set by package managers when running scripts)
@@ -75,6 +97,25 @@ export function getInstallCommand(
       return ["bun", ["install"]];
     default:
       return ["npm", ["install", "--no-audit", "--no-fund"]];
+  }
+}
+
+/**
+ * Returns the add-package command and arguments for the given package manager
+ */
+export function getAddCommand(
+  packageManager: PackageManager,
+  packages: string[],
+): [string, string[]] {
+  switch (packageManager) {
+    case "npm":
+      return ["npm", ["install", "--no-audit", "--no-fund", ...packages]];
+    case "yarn":
+      return ["yarn", ["add", "--non-interactive", ...packages]];
+    case "pnpm":
+      return ["pnpm", ["add", ...packages]];
+    case "bun":
+      return ["bun", ["add", ...packages]];
   }
 }
 

@@ -11,23 +11,74 @@ const mockExeca = jest.fn();
 jest.unstable_mockModule("execa", () => ({ execa: mockExeca }));
 
 const {
+  SUPPORTED_PACKAGE_MANAGERS,
   detectPackageManager,
+  getAddCommand,
   getInstallCommand,
   runInstall,
   networkErrorHint,
+  validatePackageManager,
 } = await import("../src/lib/install.js");
+const { installPackages } = await import("../src/lib/add.js");
 
 describe("install utilities", () => {
   beforeEach(() => {
     delete process.env.npm_config_user_agent;
   });
 
+  describe("validatePackageManager", () => {
+    it.each(SUPPORTED_PACKAGE_MANAGERS)(
+      "accepts supported package manager %s",
+      (pm) => {
+        expect(validatePackageManager(pm)).toBe(pm);
+      },
+    );
+
+    it.each([
+      ["NPM", "npm"],
+      ["  Yarn  ", "yarn"],
+      ["\tPnPm\n", "pnpm"],
+      [" BUN ", "bun"],
+    ])(
+      "normalizes case and surrounding whitespace (%j -> %s)",
+      (raw, expected) => {
+        expect(validatePackageManager(raw)).toBe(expected);
+      },
+    );
+
+    it.each(["pnmp", "deno", "pip", "", "   "])(
+      "throws a descriptive error for unsupported value %j",
+      (invalid) => {
+        expect(() => validatePackageManager(invalid)).toThrow(
+          `Unsupported package manager "${invalid}". Supported package managers: npm, yarn, pnpm, bun.`,
+        );
+      },
+    );
+  });
+
   describe("detectPackageManager", () => {
     it("returns explicit package manager when provided", () => {
+      expect(detectPackageManager("/test", "npm")).toBe("npm");
       expect(detectPackageManager("/test", "yarn")).toBe("yarn");
       expect(detectPackageManager("/test", "pnpm")).toBe("pnpm");
       expect(detectPackageManager("/test", "bun")).toBe("bun");
     });
+
+    it("normalizes mixed-case and whitespace-padded explicit package managers", () => {
+      expect(detectPackageManager("/test", "  PNPM  ")).toBe("pnpm");
+      expect(detectPackageManager("/test", "Yarn")).toBe("yarn");
+      expect(detectPackageManager("/test", "\tBUN\n")).toBe("bun");
+      expect(detectPackageManager("/test", " NPM ")).toBe("npm");
+    });
+
+    it.each(["pnmp", "deno", "", "   "])(
+      "rejects unsupported explicit package manager %j instead of casting it",
+      (invalid) => {
+        expect(() => detectPackageManager("/test", invalid)).toThrow(
+          /Unsupported package manager .*Supported package managers: npm, yarn, pnpm, bun\./,
+        );
+      },
+    );
 
     it("detects from npm_config_user_agent", () => {
       process.env.npm_config_user_agent = "yarn/1.22.0";
@@ -164,6 +215,102 @@ describe("install utilities", () => {
     ])("recognizes a %s error and returns a hint", (_label, message) => {
       expect(networkErrorHint(message)).toBeDefined();
       expect(typeof networkErrorHint(message)).toBe("string");
+    });
+  });
+
+  // #1347 — shared add-command builder & bun support in installPackages
+  describe("getAddCommand (#1347)", () => {
+    const pkgs = ["@stellar/stellar-sdk", "lucide-react"];
+
+    it("returns npm install with flags and packages", () => {
+      expect(getAddCommand("npm", pkgs)).toEqual([
+        "npm",
+        ["install", "--no-audit", "--no-fund", ...pkgs],
+      ]);
+    });
+
+    it("returns yarn add with --non-interactive and packages", () => {
+      expect(getAddCommand("yarn", pkgs)).toEqual([
+        "yarn",
+        ["add", "--non-interactive", ...pkgs],
+      ]);
+    });
+
+    it("returns pnpm add with packages", () => {
+      expect(getAddCommand("pnpm", pkgs)).toEqual(["pnpm", ["add", ...pkgs]]);
+    });
+
+    it("returns bun add with packages", () => {
+      expect(getAddCommand("bun", pkgs)).toEqual(["bun", ["add", ...pkgs]]);
+    });
+  });
+
+  describe("installPackages (#1347)", () => {
+    let tmpDir: string;
+
+    beforeEach(async () => {
+      mockExeca.mockReset();
+      tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "nextellar-add-pm-"));
+    });
+
+    afterEach(async () => {
+      await fs.remove(tmpDir);
+    });
+
+    it.each([
+      ["npm", "npm", ["install", "--no-audit", "--no-fund", "pkg-a", "pkg-b"]],
+      ["yarn", "yarn", ["add", "--non-interactive", "pkg-a", "pkg-b"]],
+      ["pnpm", "pnpm", ["add", "pkg-a", "pkg-b"]],
+      ["bun", "bun", ["add", "pkg-a", "pkg-b"]],
+    ] as const)(
+      "invokes the exact command and args for explicit %s",
+      async (pm, expectedCmd, expectedArgs) => {
+        mockExeca.mockResolvedValueOnce({ stdout: "", stderr: "" });
+
+        const ok = await installPackages(
+          tmpDir,
+          ["pkg-a", "pkg-b", "pkg-a"],
+          pm,
+        );
+
+        expect(ok).toBe(true);
+        expect(mockExeca).toHaveBeenCalledTimes(1);
+        expect(mockExeca).toHaveBeenCalledWith(expectedCmd, expectedArgs, {
+          cwd: tmpDir,
+          stdio: "pipe",
+        });
+      },
+    );
+
+    it("detects bun.lock projects and invokes bun add instead of pnpm add", async () => {
+      await fs.writeFile(path.join(tmpDir, "bun.lock"), "");
+      mockExeca.mockResolvedValueOnce({ stdout: "", stderr: "" });
+
+      const ok = await installPackages(tmpDir, ["@stellar/stellar-sdk"]);
+
+      expect(ok).toBe(true);
+      expect(mockExeca).toHaveBeenCalledWith(
+        "bun",
+        ["add", "@stellar/stellar-sdk"],
+        { cwd: tmpDir, stdio: "pipe" },
+      );
+    });
+
+    it("surfaces a clear error when the package manager binary is not on PATH", async () => {
+      const enoent = Object.assign(new Error("spawn bun ENOENT"), {
+        code: "ENOENT",
+      });
+      mockExeca.mockRejectedValueOnce(enoent);
+      const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+      try {
+        const ok = await installPackages(tmpDir, ["pkg-a"], "bun");
+        expect(ok).toBe(false);
+        const logged = errSpy.mock.calls.map((c) => c.join(" ")).join("\n");
+        expect(logged).toContain('Package manager "bun" was not found on PATH');
+      } finally {
+        errSpy.mockRestore();
+      }
     });
   });
 });
