@@ -101,6 +101,25 @@ export function getInstallCommand(
 }
 
 /**
+ * Returns the add-package command and arguments for the given package manager
+ */
+export function getAddCommand(
+  packageManager: PackageManager,
+  packages: string[],
+): [string, string[]] {
+  switch (packageManager) {
+    case "npm":
+      return ["npm", ["install", "--no-audit", "--no-fund", ...packages]];
+    case "yarn":
+      return ["yarn", ["add", "--non-interactive", ...packages]];
+    case "pnpm":
+      return ["pnpm", ["add", ...packages]];
+    case "bun":
+      return ["bun", ["add", ...packages]];
+  }
+}
+
+/**
  * Common network/registry failure signatures worth calling out explicitly
  * rather than leaving the user to decode a raw npm/yarn/pnpm stack trace
  * (#673). Matched against the install error's message.
