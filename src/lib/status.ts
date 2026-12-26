@@ -48,16 +48,53 @@ function parseEnvKeys(content: string): Set<string> {
   return keys;
 }
 
-async function checkOutdatedDependencies(
+export type ProjectLanguage = "typescript" | "javascript";
+
+/**
+ * Determines whether a scaffolded project uses TypeScript or JavaScript,
+ * preferring explicit `.nextellar/config.json` settings and falling back to
+ * `tsconfig.json` / `jsconfig.json` presence on disk.
+ */
+export async function detectProjectLanguage(
+  cwd: string,
+  projectConfig?: Record<string, unknown>,
+): Promise<ProjectLanguage | null> {
+  if (projectConfig && typeof projectConfig === "object") {
+    if (typeof projectConfig.language === "string") {
+      const normalized = projectConfig.language.trim().toLowerCase();
+      if (normalized === "javascript" || normalized === "js") {
+        return "javascript";
+      }
+      if (normalized === "typescript" || normalized === "ts") {
+        return "typescript";
+      }
+    }
+    if (typeof projectConfig.useTs === "boolean") {
+      return projectConfig.useTs ? "typescript" : "javascript";
+    }
+    if (typeof projectConfig.typescript === "boolean") {
+      return projectConfig.typescript ? "typescript" : "javascript";
+    }
+    if (typeof projectConfig.javascript === "boolean") {
+      return projectConfig.javascript ? "javascript" : "typescript";
+    }
+  }
+
+  if (await fs.pathExists(path.join(cwd, "tsconfig.json"))) {
+    return "typescript";
+  }
+  if (await fs.pathExists(path.join(cwd, "jsconfig.json"))) {
+    return "javascript";
+  }
+  return null;
+}
+
+export async function checkOutdatedDependencies(
   cwd: string,
   templateName: string,
+  projectConfig?: Record<string, unknown>,
+  templatesRoot = defaultTemplatesRoot(),
 ): Promise<StatusCheck> {
-  const templatesRoot = defaultTemplatesRoot();
-  const template = getTemplate(templateName);
-  const tplDir = template?.tsDir
-    ? path.join(templatesRoot, template.tsDir)
-    : undefined;
-
   const projPkgPath = path.join(cwd, "package.json");
   if (!(await fs.pathExists(projPkgPath))) {
     return {
@@ -69,12 +106,29 @@ async function checkOutdatedDependencies(
   }
 
   const projPkg = await fs.readJson(projPkgPath).catch(() => ({}));
-  const projDeps = {
+  const projDeps: Record<string, string> = {
     ...(projPkg.dependencies || {}),
     ...(projPkg.devDependencies || {}),
   };
 
-  if (!tplDir || !(await fs.pathExists(path.join(tplDir, "package.json")))) {
+  const template = getTemplate(templateName);
+  const language = await detectProjectLanguage(cwd, projectConfig);
+  const isJavaScript = language === "javascript";
+
+  const baseDirName = template
+    ? isJavaScript
+      ? template.jsDir
+      : template.tsDir
+    : null;
+  const overlayDirName = template
+    ? ((isJavaScript ? template.jsOverlayDir : template.tsOverlayDir) ?? null)
+    : null;
+
+  const basePkgPath = baseDirName
+    ? path.join(templatesRoot, baseDirName, "package.json")
+    : undefined;
+
+  if (!baseDirName || !basePkgPath || !(await fs.pathExists(basePkgPath))) {
     // Unknown/unresolvable template: report presence only, no staleness comparison.
     return {
       id: "dependencies",
@@ -84,16 +138,41 @@ async function checkOutdatedDependencies(
     };
   }
 
-  const tplPkg = await fs
-    .readJson(path.join(tplDir, "package.json"))
-    .catch(() => ({}));
-  const tplDeps = {
-    ...(tplPkg.dependencies || {}),
-    ...(tplPkg.devDependencies || {}),
+  const basePkg = await fs.readJson(basePkgPath).catch(() => ({}));
+  const baseDeps: Record<string, string> = {
+    ...(basePkg.dependencies || {}),
+    ...(basePkg.devDependencies || {}),
   };
 
+  let overlayDeps: Record<string, string> = {};
+  let hasOverlayDir = false;
+  if (overlayDirName) {
+    const overlayDir = path.join(templatesRoot, overlayDirName);
+    hasOverlayDir = await fs.pathExists(overlayDir);
+    const overlayPkgPath = path.join(overlayDir, "package.json");
+    if (await fs.pathExists(overlayPkgPath)) {
+      const overlayPkg = await fs.readJson(overlayPkgPath).catch(() => ({}));
+      overlayDeps = {
+        ...(overlayPkg.dependencies || {}),
+        ...(overlayPkg.devDependencies || {}),
+      };
+    }
+  }
+
+  const tplDeps: Record<string, string> = {
+    ...baseDeps,
+    ...overlayDeps,
+  };
+  const pkgsToCheck = Array.from(
+    new Set([...STELLAR_PKGS, ...Object.keys(overlayDeps)]),
+  );
+  const templateLabel =
+    overlayDirName && hasOverlayDir
+      ? `${baseDirName} + ${overlayDirName}`
+      : baseDirName;
+
   const stale: string[] = [];
-  for (const pkg of STELLAR_PKGS) {
+  for (const pkg of pkgsToCheck) {
     if (tplDeps[pkg] && projDeps[pkg] && tplDeps[pkg] !== projDeps[pkg]) {
       stale.push(`${pkg} (${projDeps[pkg]} -> ${tplDeps[pkg]})`);
     }
@@ -104,7 +183,7 @@ async function checkOutdatedDependencies(
       id: "dependencies",
       name: "Dependencies",
       ok: false,
-      detail: `Outdated: ${stale.join(", ")}. Run "nextellar upgrade" to update.`,
+      detail: `Outdated: ${stale.join(", ")} (template: ${templateLabel}). Run "nextellar upgrade" to update.`,
     };
   }
 
@@ -112,7 +191,7 @@ async function checkOutdatedDependencies(
     id: "dependencies",
     name: "Dependencies",
     ok: true,
-    detail: "Stellar dependencies match the current template.",
+    detail: `Stellar dependencies match template (${templateLabel}).`,
   };
 }
 
@@ -197,6 +276,7 @@ async function checkGitRepo(cwd: string): Promise<StatusCheck> {
 export interface StatusOptions {
   cwd?: string;
   json?: boolean;
+  templatesRoot?: string;
 }
 
 /**
@@ -233,7 +313,12 @@ export async function runStatus(opts: StatusOptions = {}): Promise<number> {
       ok: true,
       detail: `Template: ${templateName}${projectConfig?.nextellarVersion ? ` (scaffolded with v${projectConfig.nextellarVersion})` : ""}`,
     },
-    await checkOutdatedDependencies(cwd, templateName),
+    await checkOutdatedDependencies(
+      cwd,
+      templateName,
+      projectConfig,
+      opts.templatesRoot,
+    ),
     await checkEnvVars(cwd),
     await checkTelemetry(),
     await checkGitRepo(cwd),

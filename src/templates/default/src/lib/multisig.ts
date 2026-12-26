@@ -15,12 +15,16 @@
  * ed25519_signed_payload signers are reported but not counted.
  *
  * Thresholds follow Stellar's rules: each operation needs the low, medium or
- * high threshold of its source account, and a transaction needs the highest
- * of those. A threshold of 0 still needs at least one valid signature, so the
- * effective required weight is max(threshold, 1).
+ * high threshold of its effective source account (`op.source ?? tx.source`),
+ * and the transaction source always needs at least its low threshold. A
+ * threshold of 0 still needs at least one valid signature, so the effective
+ * required weight is max(threshold, 1).
  *
- * Limitation: only the transaction source account's signers are evaluated.
- * Operations with a different `source` account need that account's signers too.
+ * Fee-bump transactions are unwrapped so signature evaluation, threshold
+ * derivation, and signature merging consistently operate on the inner
+ * transaction's hash, operations, and signatures.
+ *
+ * Stellar enforces a maximum of 20 signatures per transaction envelope.
  */
 
 import {
@@ -69,9 +73,10 @@ export interface SignerStatus extends MultisigSigner {
   supported: boolean;
 }
 
-export interface MultisigStatus {
+export interface SourceMultisigStatus {
+  source: string;
   thresholdLevel: ThresholdLevel;
-  /** Weight the account needs for this transaction: max(threshold, 1). */
+  /** Weight the source account needs for its operations: max(threshold, 1). */
   requiredWeight: number;
   /** Sum of the weights of signers whose signature is present and valid. */
   signedWeight: number;
@@ -79,9 +84,28 @@ export interface MultisigStatus {
   signers: SignerStatus[];
   /** Supported signers with weight > 0 that have not signed yet. */
   pendingSigners: SignerStatus[];
-  /** Signatures on the envelope that match no signer. Stellar rejects these with tx_bad_auth_extra. */
-  unknownSignatures: number;
+  /** True when no MultisigAccount record was provided for this operation source. */
+  missingAccount?: boolean;
 }
+
+export interface MultisigStatus {
+  thresholdLevel: ThresholdLevel;
+  /** Weight the transaction source account needs: max(threshold, 1). */
+  requiredWeight: number;
+  /** Sum of the weights of transaction source signers whose signature is present and valid. */
+  signedWeight: number;
+  /** True only when every required source account in the transaction meets its threshold. */
+  thresholdMet: boolean;
+  signers: SignerStatus[];
+  /** Supported signers with weight > 0 that have not signed yet. */
+  pendingSigners: SignerStatus[];
+  /** Signatures on the envelope that match no signer across any provided account. Stellar rejects these with tx_bad_auth_extra. */
+  unknownSignatures: number;
+  /** Per-source threshold and signature evaluation for every effective source account in the transaction. */
+  sourceStatuses: SourceMultisigStatus[];
+}
+
+export const MAX_SIGNATURES = 20;
 
 export class MultisigError extends Error {
   constructor(message: string) {
@@ -111,9 +135,31 @@ export function thresholdLevelForOperation(op: { type: string; [key: string]: un
   return "medium";
 }
 
+function unwrapTransaction(tx: AnyTransaction): Transaction {
+  return tx instanceof FeeBumpTransaction ? tx.innerTransaction : tx;
+}
+
+/**
+ * Highest threshold level required for each effective source account in the
+ * transaction. The transaction source always requires at least `"low"`.
+ */
+export function thresholdLevelsBySource(tx: AnyTransaction): Record<string, ThresholdLevel> {
+  const inner = unwrapTransaction(tx);
+  const levels: Record<string, ThresholdLevel> = { [inner.source]: "low" };
+  for (const op of inner.operations) {
+    const effectiveSource = (op as { source?: string }).source ?? inner.source;
+    const next = thresholdLevelForOperation(op as unknown as { type: string });
+    const current = levels[effectiveSource];
+    if (!current || LEVEL_RANK[next] > LEVEL_RANK[current]) {
+      levels[effectiveSource] = next;
+    }
+  }
+  return levels;
+}
+
 /** Highest threshold level required by any operation in the transaction. */
 export function thresholdLevelForTransaction(tx: AnyTransaction): ThresholdLevel {
-  const inner = tx instanceof FeeBumpTransaction ? tx.innerTransaction : tx;
+  const inner = unwrapTransaction(tx);
   return inner.operations.reduce<ThresholdLevel>((level, op) => {
     const next = thresholdLevelForOperation(op as unknown as { type: string });
     return LEVEL_RANK[next] > LEVEL_RANK[level] ? next : level;
@@ -132,18 +178,13 @@ function sameBytes(a: Buffer | Uint8Array, b: Buffer | Uint8Array): boolean {
   return Buffer.from(a).equals(Buffer.from(b));
 }
 
-/**
- * Evaluate which of `account`'s signers have validly signed `tx`.
- */
-export function evaluateSignatures(
-  tx: AnyTransaction,
+function evaluateAccountSignatures(
+  txHash: Buffer,
+  signatures: xdr.DecoratedSignature[],
   account: MultisigAccount,
-  level: ThresholdLevel = thresholdLevelForTransaction(tx),
-): MultisigStatus {
-  const txHash = tx.hash();
-  const signatures = tx.signatures;
-  const matched = new Set<number>();
-
+  level: ThresholdLevel,
+  matched: Set<number>,
+): SourceMultisigStatus {
   const signers: SignerStatus[] = account.signers.map((signer) => {
     let signed = false;
     let supported = true;
@@ -184,13 +225,77 @@ export function evaluateSignatures(
   const signedWeight = signers.filter((s) => s.signed).reduce((sum, s) => sum + s.weight, 0);
 
   return {
+    source: account.id,
     thresholdLevel: level,
     requiredWeight,
     signedWeight,
     thresholdMet: signedWeight >= requiredWeight,
     signers,
     pendingSigners: signers.filter((s) => s.supported && !s.signed && s.weight > 0),
+  };
+}
+
+/**
+ * Evaluate which signers have validly signed `tx` across all effective source
+ * accounts. Fee-bump transactions are evaluated against their inner transaction
+ * hash, operations, and signatures.
+ */
+export function evaluateSignatures(
+  tx: AnyTransaction,
+  account: MultisigAccount | MultisigAccount[],
+  level?: ThresholdLevel,
+): MultisigStatus {
+  const inner = unwrapTransaction(tx);
+  const txHash = inner.hash();
+  const signatures = inner.signatures;
+  const matched = new Set<number>();
+
+  const accountList = Array.isArray(account) ? account : [account];
+  const accountsById = new Map(accountList.map((a) => [a.id, a]));
+  const levelsBySource = thresholdLevelsBySource(inner);
+
+  const sourceStatuses: SourceMultisigStatus[] = Object.entries(levelsBySource).map(
+    ([sourceId, sourceLevel]) => {
+      const effectiveLevel =
+        level !== undefined && sourceId === inner.source ? level : sourceLevel;
+      const acct = accountsById.get(sourceId);
+      if (!acct) {
+        return {
+          source: sourceId,
+          thresholdLevel: effectiveLevel,
+          requiredWeight: 1,
+          signedWeight: 0,
+          thresholdMet: false,
+          signers: [],
+          pendingSigners: [],
+          missingAccount: true,
+        };
+      }
+      return evaluateAccountSignatures(txHash, signatures, acct, effectiveLevel, matched);
+    },
+  );
+
+  const primaryStatus =
+    sourceStatuses.find((s) => s.source === inner.source && !s.missingAccount) ??
+    (accountList[0]
+      ? evaluateAccountSignatures(
+          txHash,
+          signatures,
+          accountList[0],
+          level ?? thresholdLevelForTransaction(inner),
+          matched,
+        )
+      : sourceStatuses[0]);
+
+  return {
+    thresholdLevel: primaryStatus.thresholdLevel,
+    requiredWeight: primaryStatus.requiredWeight,
+    signedWeight: primaryStatus.signedWeight,
+    thresholdMet: sourceStatuses.every((s) => s.thresholdMet),
+    signers: primaryStatus.signers,
+    pendingSigners: primaryStatus.pendingSigners,
     unknownSignatures: signatures.length - matched.size,
+    sourceStatuses,
   };
 }
 
@@ -258,8 +363,11 @@ export interface MultisigSessionParams {
   /** Unsigned (or partially signed) transaction, as XDR or an SDK object. */
   transaction: string | AnyTransaction;
   networkPassphrase: string;
-  account: MultisigAccount;
-  /** Override the threshold level derived from the operations. */
+  /** Transaction source account (or all source accounts involved in the transaction). */
+  account: MultisigAccount | MultisigAccount[];
+  /** Additional operation source accounts for mixed-source transactions. */
+  accounts?: MultisigAccount[];
+  /** Override the threshold level derived from the operations for the transaction source. */
   thresholdLevel?: ThresholdLevel;
 }
 
@@ -298,43 +406,68 @@ function signatureKey(sig: xdr.DecoratedSignature): string {
  * if (session.status().thresholdMet) await server.submitTransaction(session.transaction);
  */
 export function createMultisigSession(params: MultisigSessionParams): MultisigSession {
-  const { networkPassphrase, account } = params;
+  const { networkPassphrase, account, accounts = [] } = params;
+  const allAccounts = [...(Array.isArray(account) ? account : [account]), ...accounts];
   const tx = parse(params.transaction, networkPassphrase);
-  const level = params.thresholdLevel ?? thresholdLevelForTransaction(tx);
-  const txHash = tx.hash();
+  const inner = unwrapTransaction(tx);
+  const txHash = inner.hash();
 
-  const status = () => evaluateSignatures(tx, account, level);
+  const status = () => evaluateSignatures(tx, allAccounts, params.thresholdLevel);
 
   return {
     transaction: tx,
     addSignedXdr(signedXdr) {
-      const signed = parse(signedXdr, networkPassphrase);
+      const signed = unwrapTransaction(parse(signedXdr, networkPassphrase));
       if (!sameBytes(signed.hash(), txHash)) {
         throw new MultisigError("Signed XDR is for a different transaction (hash mismatch).");
       }
-      const existing = new Set(tx.signatures.map(signatureKey));
+      const existing = new Set(inner.signatures.map(signatureKey));
+      const toAdd: xdr.DecoratedSignature[] = [];
       for (const sig of signed.signatures) {
         const key = signatureKey(sig);
         if (!existing.has(key)) {
-          tx.signatures.push(sig);
+          toAdd.push(sig);
           existing.add(key);
         }
       }
+      if (inner.signatures.length + toAdd.length > MAX_SIGNATURES) {
+        throw new MultisigError(
+          `Transaction cannot have more than ${MAX_SIGNATURES} signatures.`,
+        );
+      }
+      inner.signatures.push(...toAdd);
       return status();
     },
     addSignature(publicKey, signatureBase64) {
+      if (inner.signatures.length >= MAX_SIGNATURES) {
+        throw new MultisigError(
+          `Transaction cannot have more than ${MAX_SIGNATURES} signatures.`,
+        );
+      }
       try {
-        tx.addSignature(publicKey, signatureBase64);
+        inner.addSignature(publicKey, signatureBase64);
       } catch (err) {
         throw new MultisigError(`Invalid signature for ${publicKey}: ${(err as Error).message}`);
       }
       return status();
     },
     signWith(keypair) {
-      tx.sign(keypair);
+      if (inner.signatures.length >= MAX_SIGNATURES) {
+        throw new MultisigError(
+          `Transaction cannot have more than ${MAX_SIGNATURES} signatures.`,
+        );
+      }
+      inner.sign(keypair);
       return status();
     },
     status,
-    toXDR: () => tx.toXDR(),
+    toXDR: () => {
+      if (tx instanceof FeeBumpTransaction) {
+        const envelope = tx.toEnvelope();
+        envelope.feeBump().tx().innerTx().v1().signatures([...inner.signatures]);
+        return envelope.toXDR("base64");
+      }
+      return tx.toXDR();
+    },
   };
 }

@@ -93,3 +93,32 @@ describe("contracts-template counter contract (#1382)", () => {
     );
   });
 });
+
+describe("contracts-template counter arithmetic (#1381)", () => {
+  const lib = read("contracts/counter/src/lib.rs");
+
+  it("builds as both cdylib and rlib so the Rust tests can link it", () => {
+    expect(read("contracts/counter/Cargo.toml")).toContain(
+      'crate-type = ["cdylib", "rlib"]',
+    );
+  });
+
+  it("uses checked arithmetic instead of wrapping on overflow", () => {
+    expect(lib).toContain('current.checked_add(1).expect("counter overflow")');
+    expect(lib).toContain('current.checked_sub(1).expect("counter underflow")');
+    expect(lib).toContain(
+      'current.checked_add(amount).expect("counter overflow")',
+    );
+  });
+
+  it("has a Rust test for each overflow and underflow path", () => {
+    for (const name of [
+      "test_increment_overflow_panics",
+      "test_decrement_underflow_panics",
+      "test_add_overflow_panics",
+      "test_add_underflow_panics",
+    ]) {
+      expect(lib).toContain(`fn ${name}`);
+    }
+  });
+});

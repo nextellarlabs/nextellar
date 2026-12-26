@@ -86,6 +86,7 @@ Story files (`*.stories.*`) are not components and are omitted.
 | `useSep12Kyc` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep24Interactive` |  | yes |  |  | yes |  | yes |  | yes |  |  |
 | `useSep30Recovery` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
+| `useSep31Send` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep38Quote` |  | yes | yes |  | yes |  | yes |  | yes |  |  |
 | `useSep41Token` |  | yes |  |  | yes |  |  |  |  |  |  |
 | `useSep6` |  | yes |  |  | yes |  |  |  |  |  |  |

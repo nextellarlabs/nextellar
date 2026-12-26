@@ -62,8 +62,16 @@ export interface SimulateContractCallResult {
    * component.
    */
   baseFee: string;
-  /** The ledger number at which the simulation was performed */
+  /** Ledger number at which the simulation was performed */
   latestLedger: number;
+  /** CPU and memory usage reported by the simulation RPC, when available. */
+  resourceUsage?: SorobanResourceUsage;
+  /** Ledger-key footprint reported by the simulation RPC, when available. */
+  footprint?: SorobanFootprint;
+  /** Alias for CPU instruction usage for convenient display. */
+  instructions?: number;
+  /** Alias for simulated memory usage in bytes. */
+  memoryBytes?: number;
 }
 
 /**
@@ -252,6 +260,72 @@ function toBuffer(value: unknown): Buffer {
     return Buffer.from(clean, "hex");
   }
   throw new Error(`Cannot convert ${typeof value} to Bytes — expected Uint8Array or hex string`);
+}
+
+function toFiniteNumber(value: unknown): number {
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function countXdrArray(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === "object" && "length" in value) {
+    const length = (value as { length: unknown }).length;
+    if (typeof length === "function") {
+      return toFiniteNumber((length as () => unknown).call(value));
+    }
+    return toFiniteNumber(length);
+  }
+  if (Array.isArray(value)) return value.length;
+  return 0;
+}
+
+function extractSimulationResources(simulation: unknown): {
+  resourceUsage?: SorobanResourceUsage;
+  footprint?: SorobanFootprint;
+  instructions?: number;
+  memoryBytes?: number;
+} {
+  if (!simulation || typeof simulation !== "object") return {};
+  const record = simulation as Record<string, unknown>;
+  const cost = record.cost as Record<string, unknown> | undefined;
+  const instructions = toFiniteNumber(cost?.cpuInsns ?? record.cpuInsns);
+  const memoryBytes = toFiniteNumber(cost?.memoryBytes ?? record.memoryBytes);
+
+  let readOnlyEntries = 0;
+  let readWriteEntries = 0;
+  const transactionData = record.transactionData as unknown;
+  if (transactionData && typeof transactionData === "object") {
+    const txRecord = transactionData as Record<string, unknown>;
+    const resources = typeof txRecord.resources === "function"
+      ? (txRecord.resources as () => unknown).call(transactionData)
+      : txRecord.resources;
+    if (resources && typeof resources === "object") {
+      const resourceRecord = resources as Record<string, unknown>;
+      const footprint = typeof resourceRecord.footprint === "function"
+        ? (resourceRecord.footprint as () => unknown).call(resources)
+        : resourceRecord.footprint;
+      if (footprint && typeof footprint === "object") {
+        const fp = footprint as Record<string, unknown>;
+        readOnlyEntries = countXdrArray(typeof fp.readOnly === "function" ? (fp.readOnly as () => unknown).call(footprint) : fp.readOnly);
+        readWriteEntries = countXdrArray(typeof fp.readWrite === "function" ? (fp.readWrite as () => unknown).call(footprint) : fp.readWrite);
+      }
+    }
+  }
+
+  const footprint = readOnlyEntries || readWriteEntries
+    ? { readOnly: readOnlyEntries, readWrite: readWriteEntries }
+    : undefined;
+  const resourceUsage = instructions || memoryBytes || footprint
+    ? { instructions, memoryBytes, readOnlyEntries, readWriteEntries }
+    : undefined;
+
+  return { resourceUsage, footprint, instructions: instructions || undefined, memoryBytes: memoryBytes || undefined };
 }
 
 // ── Main hook ─────────────────────────────────────────────────────────────────
@@ -776,8 +850,15 @@ export function useSorobanContract(
             ? Number(simulation.latestLedger)
             : 0;
 
+        const resources = extractSimulationResources(simulation);
         setError(null);
-        return { result: decodedResult, minResourceFee, baseFee: BASE_FEE, latestLedger };
+        return {
+          result: decodedResult,
+          minResourceFee,
+          baseFee: String(BASE_FEE),
+          latestLedger,
+          ...resources,
+        };
       } catch (err) {
         const error = err as Error;
         setError(error);
@@ -1077,4 +1158,28 @@ export function useSorobanContract(
     error: invalidContractIdError ?? error,
     isConfigured: invalidContractIdError === null,
   };
+}
+
+/**
+ * Resource usage metrics for a Soroban transaction simulation.
+ */
+export interface SorobanResourceUsage {
+  /** Number of CPU instructions used */
+  instructions: number;
+  /** Amount of memory used (in bytes) */
+  memoryBytes: number;
+  /** Number of read-only ledger entries accessed */
+  readOnlyEntries: number;
+  /** Number of read-write ledger entries accessed */
+  readWriteEntries: number;
+}
+
+/**
+ * Footprint size for a Soroban transaction simulation.
+ */
+export interface SorobanFootprint {
+  /** Size of the read-only footprint (in stroops) */
+  readOnly: number;
+  /** Size of the read-write footprint (in stroops) */
+  readWrite: number;
 }

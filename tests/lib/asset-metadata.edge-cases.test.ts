@@ -147,7 +147,8 @@ describe("resolveAssetMetadata: caching", () => {
     expect(resolve).toHaveBeenCalledTimes(1);
   });
 
-  it("does not cache a failed fetch, so a later lookup can succeed", async () => {
+  it("only caches a failed fetch briefly, so a later lookup can succeed", async () => {
+    const now = jest.spyOn(Date, "now").mockReturnValue(1_000_000);
     const resolve = jest
       .spyOn(StellarToml.Resolver, "resolve")
       .mockRejectedValueOnce(new Error("timeout"))
@@ -156,6 +157,12 @@ describe("resolveAssetMetadata: caching", () => {
       } as never);
 
     const first = await resolveAssetMetadata("USD", ISSUER, "issuer.example");
+    // Within the negative-cache window the failure is remembered, not re-fetched.
+    await resolveAssetMetadata("USD", ISSUER, "issuer.example");
+    expect(resolve).toHaveBeenCalledTimes(1);
+
+    // Past the negative TTL (30s) the lookup is retried and can succeed.
+    now.mockReturnValue(1_000_000 + 31_000);
     const second = await resolveAssetMetadata("USD", ISSUER, "issuer.example");
 
     expect(first.name).toBeUndefined();

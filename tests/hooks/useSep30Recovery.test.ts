@@ -5,6 +5,8 @@ import { StellarToml } from "@stellar/stellar-sdk";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useSep30Recovery as useDefaultSep30Recovery } from "../../src/templates/default/src/hooks/useSep30Recovery";
 import { useSep30Recovery } from "../../src/templates/defi/src/hooks/useSep30Recovery";
+import { clearStellarTomlCache as clearDefaultTomlCache } from "../../src/templates/default/src/lib/sep1";
+import { clearStellarTomlCache as clearDefiTomlCache } from "../../src/templates/defi/src/lib/sep1";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return {
@@ -25,6 +27,8 @@ const mockResolve = jest.spyOn(StellarToml.Resolver, "resolve");
 describe("useSep30Recovery (#1227)", () => {
   beforeEach(() => {
     mockResolve.mockReset();
+    clearDefaultTomlCache();
+    clearDefiTomlCache();
     (global.fetch as unknown) = jest.fn();
   });
 
@@ -176,6 +180,8 @@ describe("useSep30Recovery (#1227)", () => {
 describe("useSep30Recovery (default template)", () => {
   beforeEach(() => {
     mockResolve.mockReset();
+    clearDefaultTomlCache();
+    clearDefiTomlCache();
     (global.fetch as unknown) = jest.fn();
   });
 
