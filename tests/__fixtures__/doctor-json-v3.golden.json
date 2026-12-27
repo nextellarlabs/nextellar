@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "horizonUrl": "https://horizon-testnet.stellar.org",
   "sorobanUrl": "https://soroban-testnet.stellar.org",
   "checks": [
@@ -60,7 +60,7 @@
       "required": false,
       "ok": true,
       "detail": "stellar-cli 20.0.0",
-      "fix": "Install: cargo install stellar-cli"
+      "fix": "Install: cargo install --locked stellar-cli"
     },
     {
       "id": "wasm32",
@@ -71,11 +71,25 @@
       "fix": "Install: rustup target add wasm32-unknown-unknown"
     },
     {
+      "id": "wallet-adapter-sdks",
+      "name": "Wallet adapter SDKs",
+      "required": false,
+      "ok": true,
+      "detail": "Not configured (no ledger/walletconnect in .nextellar/config.json)"
+    },
+    {
+      "id": "soroban-compat",
+      "name": "Soroban SDK/CLI",
+      "required": false,
+      "ok": true,
+      "detail": "Not applicable (no contracts/ directory)"
+    },
+    {
       "id": "horizon",
       "name": "Horizon API",
       "required": true,
       "ok": true,
-      "detail": "https://horizon-testnet.stellar.org (200)",
+      "detail": "https://horizon-testnet.stellar.org (200, HEAD)",
       "fix": "Check network or use --horizon-url to override",
       "link": "https://horizon-testnet.stellar.org"
     },
@@ -95,9 +109,17 @@
       "ok": true,
       "detail": "3815 MB RAM free",
       "fix": "Free up at least 1GB of RAM"
+    },
+    {
+      "id": "stellar-toml",
+      "name": "stellar.toml",
+      "required": false,
+      "ok": true,
+      "detail": "Not present (only needed for apps that issue assets)"
     }
   ],
-  "passed": 11,
+  "fixes": [],
+  "passed": 14,
   "failed": 0,
   "requiredFailures": 0
 }
