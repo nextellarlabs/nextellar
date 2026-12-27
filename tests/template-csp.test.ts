@@ -53,7 +53,7 @@ describe.each(configs)("%s CSP", (_, config) => {
 
   test("keeps iframe and connection defaults without an allowlist", async () => {
     const policy = await directives();
-    expect(policy["frame-src"]).toEqual(["'self'"]);
+    expect(policy["frame-src"]).toEqual(["'self'", "https://connect.ledger.com"]);
     expect(policy["frame-ancestors"]).toEqual(["'none'"]);
     expect(policy["default-src"]).toEqual(["'self'"]);
     expect(policy["connect-src"]).toEqual(
@@ -75,7 +75,7 @@ describe.each(configs)("%s CSP", (_, config) => {
       "http://localhost:8000, https://custom.test";
     const policy = await directives();
     const anchors = ["https://anchor.test", "https://kyc.test:8443"];
-    expect(policy["frame-src"]).toEqual(["'self'", ...anchors]);
+    expect(policy["frame-src"]).toEqual(["'self'", "https://connect.ledger.com", ...anchors]);
     const sources = policy["connect-src"];
     expect(sources).toEqual(
       expect.arrayContaining([

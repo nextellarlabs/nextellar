@@ -31,7 +31,9 @@ function origin(value) {
 }
 
 module.exports = function securityHeaders(env = process.env) {
-  const anchors = new Set(["'self'"]);
+  // connect.ledger.com: the Ledger adapter / connect-kit may load an iframe
+  // from Ledger's official origin while connecting (#1262).
+  const anchors = new Set(["'self'", "https://connect.ledger.com"]);
   const connect = new Set(connections);
   for (const entry of (env.CSP_ANCHOR_ORIGINS || "").split(",")) {
     const source = origin(entry.trim());
