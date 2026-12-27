@@ -1,10 +1,17 @@
-import os from "os";
 import path from "path";
 import fs from "fs-extra";
 import crypto from "crypto";
+import pc from "picocolors";
+import { getNextellarHomeStateDir } from "./nextellar-home.js";
+import { isVerbose } from "./verbose.js";
 
-const NEXTELLAR_DIR = path.join(os.homedir(), ".nextellar");
-const CONFIG_PATH = path.join(NEXTELLAR_DIR, "config.json");
+// Computed lazily (a function, not a module-load-time constant) so a test
+// can set NEXTELLAR_HOME_OVERRIDE after this module has already been
+// imported, matching updateNotifier.ts's pattern.
+function getConfigPath(): string {
+  return path.join(getNextellarHomeStateDir(), "config.json");
+}
+
 const DEFAULT_ENDPOINT = "https://nextellar.dev/api/telemetry";
 
 interface TelemetryConfig {
@@ -78,8 +85,16 @@ function sanitizeProperties(
 const TELEMETRY_TIMEOUT_MS = 3000;
 const pendingTelemetryRequests = new Set<Promise<void>>();
 
-export function isTelemetryDisabledByEnv(): boolean {
-  const value = process.env.NEXTELLAR_TELEMETRY_DISABLED;
+/**
+ * Parses an environment variable's string value as a boolean flag, treating
+ * "1", "true", "yes", or "on" (case-insensitive) as truthy and everything
+ * else — including "0", "false", "no", "off", and unset/empty — as falsy.
+ *
+ * Shared so every env-var "disable this feature" flag in the CLI agrees on
+ * the same spellings; see isTelemetryDisabledByEnv below and
+ * NEXTELLAR_NO_UPDATE_NOTIFIER in updateNotifier.ts.
+ */
+export function isTruthyEnvFlag(value: string | undefined): boolean {
   if (!value) {
     return false;
   }
@@ -87,12 +102,17 @@ export function isTelemetryDisabledByEnv(): boolean {
   return /^(1|true|yes|on)$/i.test(value.trim());
 }
 
+export function isTelemetryDisabledByEnv(): boolean {
+  return isTruthyEnvFlag(process.env.NEXTELLAR_TELEMETRY_DISABLED);
+}
+
 export async function readTelemetryConfig(): Promise<TelemetryConfig> {
   try {
-    if (!(await fs.pathExists(CONFIG_PATH))) {
+    const configPath = getConfigPath();
+    if (!(await fs.pathExists(configPath))) {
       return {};
     }
-    const raw = await fs.readJson(CONFIG_PATH);
+    const raw = await fs.readJson(configPath);
     if (!raw || typeof raw !== "object") {
       return {};
     }
@@ -105,8 +125,9 @@ export async function readTelemetryConfig(): Promise<TelemetryConfig> {
 
 async function writeTelemetryConfig(config: TelemetryConfig): Promise<void> {
   try {
-    await fs.ensureDir(NEXTELLAR_DIR);
-    await fs.writeJson(CONFIG_PATH, config, { spaces: 2 });
+    const configPath = getConfigPath();
+    await fs.ensureDir(path.dirname(configPath));
+    await fs.writeJson(configPath, config, { spaces: 2 });
   } catch {
     // Silent failure by design.
   }
@@ -207,8 +228,66 @@ function shouldSkipTelemetry(noTelemetryFlag?: boolean): boolean {
   return isTelemetryDisabledByEnv() || noTelemetryFlag === true;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
+
+let endpointRejectionWarned = false;
+
+/**
+ * Test-only: clears the "already warned" state so each test can observe the
+ * once-per-process rejected-endpoint warning independently.
+ */
+export function resetTelemetryEndpointWarning(): void {
+  endpointRejectionWarned = false;
+}
+
+/**
+ * Validates a NEXTELLAR_TELEMETRY_ENDPOINT override. Only https URLs, or http
+ * URLs whose parsed hostname is exactly `localhost` or `127.0.0.1`, are
+ * accepted; anything else (including malformed values) returns null.
+ * Comparing the parsed hostname, rather than the raw string, keeps values
+ * like `http://localhost.evil.com` and `http://localhost@evil.com` rejected.
+ */
+function resolveTelemetryEndpoint(override: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(override);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol === "https:") {
+    return override;
+  }
+  if (url.protocol === "http:" && LOOPBACK_HOSTNAMES.has(url.hostname)) {
+    return override;
+  }
+  return null;
+}
+
+function warnRejectedEndpointOnce(): void {
+  if (endpointRejectionWarned || !isVerbose()) {
+    return;
+  }
+  endpointRejectionWarned = true;
+  // The rejected value is intentionally not echoed: it may embed credentials.
+  console.error(
+    pc.dim(
+      "[verbose] NEXTELLAR_TELEMETRY_ENDPOINT ignored: it must be an https URL, or http on localhost or 127.0.0.1. Telemetry was not sent.",
+    ),
+  );
+}
+
 async function postTelemetryEvent(event: TelemetryEvent): Promise<void> {
-  const endpoint = process.env.NEXTELLAR_TELEMETRY_ENDPOINT || DEFAULT_ENDPOINT;
+  const override = process.env.NEXTELLAR_TELEMETRY_ENDPOINT;
+  let endpoint = DEFAULT_ENDPOINT;
+  if (override) {
+    const validated = resolveTelemetryEndpoint(override);
+    if (!validated) {
+      warnRejectedEndpointOnce();
+      return;
+    }
+    endpoint = validated;
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TELEMETRY_TIMEOUT_MS);
 
@@ -233,11 +312,9 @@ export async function flushTelemetry(): Promise<void> {
     return;
   }
 
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<void>((resolve) => {
-    const timeout = setTimeout(() => {
-      clearTimeout(timeout);
-      resolve();
-    }, TELEMETRY_TIMEOUT_MS);
+    timeout = setTimeout(resolve, TELEMETRY_TIMEOUT_MS);
   });
 
   try {
@@ -249,6 +326,10 @@ export async function flushTelemetry(): Promise<void> {
     ]);
   } catch {
     // Never allow telemetry flush to break CLI commands.
+  } finally {
+    // Clear the race timer so a successful flush does not keep the process
+    // alive until TELEMETRY_TIMEOUT_MS elapses.
+    clearTimeout(timeout);
   }
 }
 
@@ -282,4 +363,13 @@ export async function trackScaffoldEvent(
   });
 }
 
-export const telemetryConfigPath = CONFIG_PATH;
+/**
+ * The telemetry config file path, resolved against the current
+ * NEXTELLAR_HOME_OVERRIDE (or the real home directory) at call time. A
+ * function rather than a static export so `nextellar telemetry status`
+ * always reports where the CLI will actually read/write, even if the
+ * override changes after this module is imported.
+ */
+export function getTelemetryConfigPath(): string {
+  return getConfigPath();
+}

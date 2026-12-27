@@ -23,7 +23,14 @@ export function __setContractScenario(scenario: ContractScenario): void {
 const SIMULATION: SimulateContractCallResult = {
   result: 3,
   minResourceFee: '48213',
-  latestLedger: 1284561,
+  baseFee: '100',
+  resourceUsage: {
+    instructions: 72_000_000,
+    memoryBytes: 18_000_000,
+    readOnlyEntries: 3,
+    readWriteEntries: 2,
+  },
+  footprint: { readOnly: 3, readWrite: 2 },
 };
 
 const SIMULATION_ERROR_MESSAGE = 'Simulation failed: HostError: Error(Contract, #2)';
@@ -32,6 +39,12 @@ const UNSIGNED_XDR = 'AAAAAgAAAADZ0C2S7ErUfXvPKnNXLAXEEFoLKpDLiIfvtxc0mgv1AQAAAG
 
 function never<T>(): Promise<T> {
   return new Promise<T>(() => {});
+}
+
+export function isValidContractId(contractId: string): boolean {
+  if (!contractId || typeof contractId !== 'string') return false;
+  const trimmed = contractId.trim();
+  return trimmed.length === 56 && trimmed.startsWith('C');
 }
 
 // Storybook-only stand-in for the real useSorobanContract hook. The real hook
@@ -80,5 +93,6 @@ export function useSorobanContract(_opts: SorobanContractOptions): SorobanContra
     submitInvokeWithSecret,
     loading,
     error,
+    isConfigured: true,
   };
 }

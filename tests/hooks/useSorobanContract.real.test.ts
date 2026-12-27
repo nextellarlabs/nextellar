@@ -150,12 +150,22 @@ describe("useSorobanContract (real template hook)", () => {
       expect(isValidContractId(value)).toBe(false);
     });
 
-    it("throws on render when constructed with an invalid contract id", () => {
-      // The hook fails fast rather than deferring to the first call, so a
-      // misconfigured .env surfaces at mount.
-      expect(() =>
-        renderContractHook({ contractId: "not-a-contract" }),
-      ).toThrow(/Invalid Soroban contract ID/i);
+    it("returns an error state instead of throwing on render when constructed with an invalid or placeholder contract id", async () => {
+      const { result } = renderContractHook({
+        contractId: "C_REPLACE_WITH_YOUR_CONTRACT_ID",
+      });
+
+      expect(result.current.isConfigured).toBe(false);
+      expect(result.current.error).toBeInstanceOf(Error);
+      expect(result.current.error?.message).toMatch(
+        /Invalid Soroban contract ID/i,
+      );
+
+      const rejection = await expectRejection(() =>
+        result.current.callFunction("get_count", []),
+      );
+      expect(rejection.message).toMatch(/Invalid Soroban contract ID/i);
+      expect(mockSimulateTransaction).not.toHaveBeenCalled();
     });
   });
 

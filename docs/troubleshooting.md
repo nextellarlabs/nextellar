@@ -355,7 +355,7 @@ npx nextellar doctor --json
 
 ### `soroban`: Soroban RPC
 
-- **Requirement**: Successful JSON-RPC `status` probe to the configured Soroban RPC endpoint
+- **Requirement**: Successful JSON-RPC `getHealth` probe to the configured Soroban RPC endpoint, with `result.status` equal to `healthy`
 - **Severity**: Optional (required for contract calls, simulation, and bindings)
 
 #### Common Failures

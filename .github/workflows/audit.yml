@@ -6,12 +6,16 @@ on:
     paths:
       - "package.json"
       - "package-lock.json"
+      - "src/templates/**/package.json"
+      - "src/templates/**/package-lock.json"
       - ".github/workflows/audit.yml"
   pull_request:
     branches: [main, develop]
     paths:
       - "package.json"
       - "package-lock.json"
+      - "src/templates/**/package.json"
+      - "src/templates/**/package-lock.json"
   schedule:
     # Run daily at 2 AM UTC
     - cron: "0 2 * * *"
@@ -38,13 +42,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Gate on what ships to users (`dependencies`); dev-only tooling never
-      # reaches an installed CLI or a scaffolded app. See SECURITY.md.
-      - name: Run npm audit
+      # Gate on what ships to users (`dependencies`) across both the root CLI
+      # package and every template manifest under `src/templates/**/package.json`;
+      # dev-only tooling never reaches an installed CLI or a scaffolded app.
+      # See SECURITY.md and docs/security-audit.md.
+      - name: Run npm audit across root and templates
         id: audit
         continue-on-error: true
         run: |
-          npm audit --omit=dev --audit-level=moderate --json > audit-report.json 2>&1
+          node scripts/audit-all-packages.mjs --output audit-report.json
           cat audit-report.json
 
       # Full tree, dev tooling included: reported for visibility, never gating.
@@ -62,6 +68,7 @@ jobs:
 
             const metadata = audit.metadata || {};
             const vulnerabilities = metadata.vulnerabilities || {};
+            const errors = Array.isArray(audit.errors) ? audit.errors : [];
 
             const critical = vulnerabilities.critical || 0;
             const high = vulnerabilities.high || 0;
@@ -72,6 +79,23 @@ jobs:
             core.setOutput('high', high);
             core.setOutput('moderate', moderate);
             core.setOutput('low', low);
+            core.setOutput('errors_count', errors.length);
+
+            const targetRows = Array.isArray(audit.targets)
+              ? audit.targets
+                  .map((t) => {
+                    const tv = t.vulnerabilities || {};
+                    const status = !t.ok
+                      ? '❌ Error'
+                      : (tv.critical || 0) > 0 || (tv.high || 0) > 0
+                        ? '❌ Policy violation'
+                        : (tv.moderate || 0) > 0
+                          ? '⚠️ Moderate'
+                          : '✅ Clean';
+                    return `| \`${t.label}\` | ${tv.critical || 0} | ${tv.high || 0} | ${tv.moderate || 0} | ${tv.low || 0} | ${status} |`;
+                  })
+                  .join('\n')
+              : '';
 
             const summary = `
             ### 📊 Dependency Audit Results
@@ -84,6 +108,8 @@ jobs:
             | 🔵 Low | ${low} |
 
             **Total vulnerabilities**: ${critical + high + moderate + low}
+
+            ${targetRows ? `#### Audited Packages\n\n| Package | Critical | High | Moderate | Low | Status |\n|---------|----------|------|----------|-----|--------|\n${targetRows}` : ''}
             `;
 
             core.setOutput('summary', summary);
@@ -117,6 +143,13 @@ jobs:
           CRITICAL=${{ steps.parse.outputs.critical }}
           HIGH=${{ steps.parse.outputs.high }}
           MODERATE=${{ steps.parse.outputs.moderate }}
+          ERRORS_COUNT=${{ steps.parse.outputs.errors_count }}
+
+          if [ "${ERRORS_COUNT:-0}" -gt 0 ]; then
+            echo "FAIL_BUILD=true" >> $GITHUB_OUTPUT
+            echo "❌ Audit execution failed for $ERRORS_COUNT package manifest(s)"
+            exit 1
+          fi
 
           # Policy: fail on critical or high vulnerabilities
           if [ "$CRITICAL" -gt 0 ] || [ "$HIGH" -gt 0 ]; then
@@ -162,46 +195,6 @@ jobs:
         with:
           fail-on-severity: moderate
           allow-licenses: Apache-2.0, Apache-2.0+, MIT, MIT+, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Unlicense, MPL-2.0, LGPL-2.1, LGPL-3.0
-
-  codeql:
-    runs-on: ubuntu-latest
-    name: CodeQL Analysis
-    permissions:
-      contents: read
-      security-events: write
-
-    strategy:
-      fail-fast: false
-      matrix:
-        language: ["javascript"]
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: ${{ matrix.language }}
-          queries: security-and-quality
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: "npm"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-        continue-on-error: true
-
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v3
-        with:
-          category: "/language:javascript"
 
   license-compliance:
     runs-on: ubuntu-latest

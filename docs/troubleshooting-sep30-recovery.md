@@ -65,11 +65,10 @@ SEP-30 request failed (401): <server-provided detail>
 ```
 
 ### Cause
-The `authToken` (a SEP-10 JWT) passed to `register()` is missing, expired, or
-was issued for a different account than `accountId`. SEP-30's `register`
-endpoint requires SEP-10 authentication scoped to the account being
-registered; `recover()` intentionally does not send an `authToken` — see
-§5 below if a 401 shows up there instead.
+The `authToken` passed to `register()` or `recover()` is missing, expired, or
+was issued for the wrong party. `register()` needs a token for the account
+being registered; `recover()` needs a token obtained by authenticating as one
+of its registered recovery identities.
 
 ### Fix / Resolution
 1. Confirm the SEP-10 challenge was signed by (and the resulting JWT's
@@ -95,13 +94,12 @@ recovery servers only have recovery material for accounts that completed
 ### Fix / Resolution
 1. Confirm `register()` previously succeeded for this exact `accountId` and
    `serverUrl` — registration and recovery must target the same server.
-2. If the account should be recoverable but isn't, re-register it (idempotent
-   per SEP-30 — `registerSep30Account` updates the signer set if already
-   registered).
+2. If the account should be recoverable but isn't, register it. To change the
+   identities of an already registered account, use `updateSep30Account`.
 
 ---
 
-## 5. Recovery server returns 409: signature threshold / signer mismatch
+## 5. Recovery server returns 409: conflict
 
 ### Error Message
 ```text
@@ -109,22 +107,73 @@ SEP-30 request failed (409): <server-provided detail>
 ```
 
 ### Cause
-The `recoveryToken` (challenge/share material) presented to `recover()`
-doesn't satisfy the recovery server's own verification requirement for this
-account — commonly because the account's on-chain signer configuration
-changed since registration (a signer was added/removed, or thresholds
-changed), so the server's authorization policy for recovering this account
-no longer matches what it was told to expect at `register()` time.
+Most often `register()` was called for an account the server already knows.
 
 ### Fix / Resolution
-1. Re-register the account (`register()` again with the current signer set)
-   if its on-chain signers or thresholds have changed since the last
-   successful registration.
-2. Check the server-provided `detail` in the error message — most anchors
-   include a specific reason (e.g. "signature threshold not met",
-   "unexpected signer") that narrows this down further; it's surfaced
-   verbatim in the thrown error.
-3. If the anchor requires a specific recovery flow (e.g. a secondary auth
-   step) before issuing a valid `recoveryToken`, confirm that flow completed
-   successfully first — an expired or already-used token also surfaces as a
-   409 or 400 from most implementations.
+Use `updateSep30Account` to replace the identities of a registered account,
+and check the server-provided detail for anything more specific.
+
+---
+
+## 6. Recovery server returns 403 or 404 on `recover`
+
+### Cause
+The `authToken` does not belong to a registered identity, or
+`signingAddress` is not one of the signer keys the server returned for this
+account.
+
+### Fix / Resolution
+1. Authenticate as a registered identity and pass that token to `recover()`.
+2. Read `signers` from `GET /accounts/{address}` and pass one of those keys as
+   `signingAddress`.
+
+---
+
+## 7. Routes used by `lib/sep30`
+
+| Operation | Function                 | Route                                        |
+|-----------|--------------------------|----------------------------------------------|
+| Register  | `registerSep30Account`   | `POST /accounts/{address}`                   |
+| Update    | `updateSep30Account`     | `PUT /accounts/{address}`                    |
+| Sign      | `signSep30Transaction`   | `POST /accounts/{address}/sign/{signer}`     |
+| Recover   | `recoverSep30Account`    | same as Sign (SEP-30 has no recover route)   |
+
+---
+
+## 8. `http://` server URL rejected (#1425)
+
+### Error Message
+```text
+SEP-30: server URL must use https (got "http://…"). Pass allowHttp: true to disable this check in development.
+```
+
+### Cause
+`lib/sep30.ts` now enforces HTTPS on all server URLs before making any
+network request. Calling `registerSep30Account`, `updateSep30Account`,
+`recoverSep30Account`, or `signSep30Transaction` with an `http://` URL throws immediately without
+sending any data over the network.
+
+### Fix / Resolution
+- In production, always use `https://` URLs.
+- In development (local test servers, `stellar-local` Docker stack), pass
+  `allowHttp: true` in the request options to bypass the check.
+
+---
+
+## 9. URL-encoded account IDs look different in server logs (#1425)
+
+### Symptom
+Server access logs show paths like `/accounts/GACCOUNT%2BTEST` instead of
+`/accounts/GACCOUNT+TEST`.
+
+### Cause
+`lib/sep30.ts` now passes account IDs through `encodeURIComponent` before
+inserting them into the URL path. For standard Stellar G-addresses (base32
+alphabet: `A–Z`, `2–7`, no special characters) the encoding is a no-op and
+the URLs are unchanged. The encoding only fires for account IDs containing
+characters with reserved URL meanings — which standard addresses never do.
+
+### Fix / Resolution
+No action needed for standard G-addresses. If you are testing with synthetic
+account IDs that contain special characters, the percent-encoded form is the
+correct and spec-compliant representation.

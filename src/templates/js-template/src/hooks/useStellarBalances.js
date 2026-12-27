@@ -58,6 +58,7 @@ export function useStellarBalances(publicKey, options = {}) {
     const { horizonUrl = providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL, pollIntervalMs } = options;
     // State management
     const [balances, setBalances] = useState([]);
+    const [reserveXlm, setReserveXlm] = useState(undefined);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     // Refs for cleanup and instance management
@@ -110,14 +111,47 @@ export function useStellarBalances(publicKey, options = {}) {
             if (!account || !account.balances || !Array.isArray(account.balances)) {
                 throw new Error('Invalid account structure received from Horizon');
             }
+            if (typeof account.subentry_count === 'number') {
+                const sponsoring = typeof account.num_sponsoring === 'number' ? account.num_sponsoring : 0;
+                const sponsored = typeof account.num_sponsored === 'number' ? account.num_sponsored : 0;
+                const entries = Math.max(2, 2 + account.subentry_count + sponsoring - sponsored);
+                setReserveXlm((entries * 0.5).toFixed(7));
+            } else {
+                setReserveXlm(undefined);
+            }
+
+            const resolvePoolAssets = async (poolId) => {
+                if (typeof serverRef.current?.liquidityPools !== 'function') return undefined;
+                try {
+                    const pool = await serverRef.current.liquidityPools().liquidityPoolId(poolId).call();
+                    if (!pool || !Array.isArray(pool.reserves)) return undefined;
+                    return pool.reserves.map((r) => (r.asset === 'native' ? 'XLM' : r.asset.split(':')[0] || r.asset));
+                } catch {
+                    return undefined;
+                }
+            };
+
             // Map Horizon balance format to our Balance interface
-            const mappedBalances = account.balances.map((balance) => ({
-                asset_type: balance.asset_type,
-                asset_code: 'asset_code' in balance ? balance.asset_code : undefined,
-                asset_issuer: 'asset_issuer' in balance ? balance.asset_issuer : undefined,
-                balance: balance.balance,
-                limit: 'limit' in balance ? balance.limit : undefined,
-            }));
+            const mappedBalances = await Promise.all(
+                account.balances.map(async (balance) => {
+                    const poolId = 'liquidity_pool_id' in balance ? balance.liquidity_pool_id : undefined;
+                    let poolAssets = Array.isArray(balance.pool_assets) ? balance.pool_assets : undefined;
+                    if (balance.asset_type === 'liquidity_pool_shares' && poolId && !poolAssets) {
+                        poolAssets = await resolvePoolAssets(poolId);
+                    }
+                    return {
+                        asset_type: balance.asset_type,
+                        asset_code: 'asset_code' in balance ? balance.asset_code : undefined,
+                        asset_issuer: 'asset_issuer' in balance ? balance.asset_issuer : undefined,
+                        balance: balance.balance,
+                        limit: 'limit' in balance ? balance.limit : undefined,
+                        buying_liabilities: 'buying_liabilities' in balance ? balance.buying_liabilities : undefined,
+                        selling_liabilities: 'selling_liabilities' in balance ? balance.selling_liabilities : undefined,
+                        liquidity_pool_id: poolId,
+                        ...(poolAssets ? { pool_assets: poolAssets } : {}),
+                    };
+                }),
+            );
             return mappedBalances;
         }
         catch (err) {
@@ -196,6 +230,7 @@ export function useStellarBalances(publicKey, options = {}) {
         setError(null);
         if (!publicKey) {
             setBalances([]);
+            setReserveXlm(undefined);
             setLoading(false);
             setError(null);
             return;
@@ -230,6 +265,7 @@ export function useStellarBalances(publicKey, options = {}) {
     }, [stopPolling]);
     return {
         balances,
+        reserveXlm,
         loading,
         error,
         refresh,

@@ -9,6 +9,23 @@
 
 import { StellarToml } from '@stellar/stellar-sdk';
 
+function accountUrl(request) {
+    // Refuse plain http before a token or identity leaves the machine.
+    if (!request.allowHttp && /^http:/i.test(request.serverUrl)) {
+        throw new Error(`SEP-30: server URL must use https (got "${request.serverUrl}"). Pass allowHttp: true to disable this check in development.`);
+    }
+    const base = request.serverUrl.replace(/\/$/, '');
+    return `${base}/accounts/${encodeURIComponent(request.accountId)}`;
+}
+
+async function sendIdentities(method, request) {
+    await sep30Fetch(accountUrl(request), {
+        method,
+        authToken: request.authToken,
+        body: JSON.stringify({ identities: request.identities }),
+    });
+}
+
 async function sep30Fetch(url, init = {}) {
     const headers = new Headers(init.headers);
     if (init.authToken) {
@@ -44,30 +61,46 @@ export async function discoverSep30RecoveryServer(homeDomain, opts = {}) {
 }
 
 /**
- * Register (or update) recovery signers for `accountId` on a SEP-30 server.
+ * Register an account's recovery identities (`POST /accounts/{address}`).
  *
- * @param {{serverUrl: string, accountId: string, authToken: string, signers: string[]}} request
+ * @param {{serverUrl: string, accountId: string, authToken: string, identities: {role: string, auth_methods: {type: string, value: string}[]}[], allowHttp?: boolean}} request
  * @returns {Promise<void>}
  */
 export async function registerSep30Account(request) {
-    const base = request.serverUrl.replace(/\/$/, '');
-    await sep30Fetch(`${base}/accounts/${request.accountId}/signers`, {
+    await sendIdentities('POST', request);
+}
+
+/**
+ * Replace the identities of a registered account (`PUT /accounts/{address}`).
+ *
+ * @param {{serverUrl: string, accountId: string, authToken: string, identities: object[], allowHttp?: boolean}} request
+ * @returns {Promise<void>}
+ */
+export async function updateSep30Account(request) {
+    await sendIdentities('PUT', request);
+}
+
+/**
+ * Ask the server to sign a transaction
+ * (`POST /accounts/{address}/sign/{signing_address}`).
+ *
+ * @param {{serverUrl: string, accountId: string, authToken: string, signingAddress: string, transaction: string, allowHttp?: boolean}} request
+ * @returns {Promise<{signature: string, network_passphrase: string}>}
+ */
+export async function signSep30Transaction(request) {
+    return sep30Fetch(`${accountUrl(request)}/sign/${encodeURIComponent(request.signingAddress)}`, {
         method: 'POST',
         authToken: request.authToken,
-        body: JSON.stringify({ signers: request.signers }),
+        body: JSON.stringify({ transaction: request.transaction }),
     });
 }
 
 /**
- * Request a signed recovery transaction from the SEP-30 server.
+ * Recover an account. SEP-30 has no separate recover endpoint: authenticate as
+ * a registered identity, then request a signature.
  *
- * @param {{serverUrl: string, accountId: string, recoveryToken: string}} request
- * @returns {Promise<{transaction: string}>}
+ * @param {Parameters<typeof signSep30Transaction>[0]} request
  */
 export async function recoverSep30Account(request) {
-    const base = request.serverUrl.replace(/\/$/, '');
-    return sep30Fetch(`${base}/accounts/${request.accountId}/recover`, {
-        method: 'POST',
-        body: JSON.stringify({ recovery_token: request.recoveryToken }),
-    });
+    return signSep30Transaction(request);
 }
