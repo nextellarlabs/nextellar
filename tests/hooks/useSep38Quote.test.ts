@@ -285,24 +285,19 @@ describe("useSep38Quote (#1053)", () => {
     };
 
     it("rejects an expired firm quote with a clear error before building/submitting the transaction", async () => {
-      (global.fetch as jest.Mock).mockResolvedValue(
-        jsonResponse(expiredFirmQuoteBody),
-      );
-
+      // The fetch layer already refuses to return an expired quote, so hand an
+      // already-expired firm quote straight to executeWithQuote.
       const { result } = renderHook(() => useSep38Quote());
-
-      await act(async () => {
-        await result.current.getFirmQuote({
-          quoteServer: "https://quotes.example.org",
-          sellAsset: "iso4217:USD",
-          buyAsset: "stellar:XLM:GISSUER",
-          sellAmount: "100",
-          context: "sep6",
-          authToken: "jwt-token",
-        });
-      });
-
-      expect(result.current.isExpired).toBe(true);
+      const expiredQuote = {
+        kind: "firm",
+        id: expiredFirmQuoteBody.id,
+        expiresAt: expiredFirmQuoteBody.expires_at,
+        price: "1.25",
+        sellAsset: "iso4217:USD",
+        sellAmount: "100",
+        buyAsset: "stellar:XLM:GISSUER",
+        buyAmount: "80",
+      } as unknown as Parameters<typeof result.current.executeWithQuote>[1];
 
       // A mock standing in for "build a transaction from the quote and
       // submit it to the anchor/network". It must never run for a stale quote.
@@ -310,10 +305,10 @@ describe("useSep38Quote (#1053)", () => {
 
       await act(async () => {
         await expect(
-          result.current.executeWithQuote(buildAndSubmit),
+          result.current.executeWithQuote(buildAndSubmit, expiredQuote),
         ).rejects.toThrow(Sep38StaleQuoteError);
         await expect(
-          result.current.executeWithQuote(buildAndSubmit),
+          result.current.executeWithQuote(buildAndSubmit, expiredQuote),
         ).rejects.toThrow(/expired/i);
       });
 
