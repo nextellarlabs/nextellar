@@ -15,6 +15,10 @@ const SERVER_URL = "https://recovery.example.com";
 const HOME_DOMAIN = "example.com";
 const ACCOUNT_ID = "GABC1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF1234";
 
+const IDENTITIES = [
+  { role: "owner", auth_methods: [{ type: "email", value: "a@example.com" }] },
+];
+
 // discoverSep30RecoveryServer resolves stellar.toml via the SDK's own
 // resolver (axios-based), not the global `fetch` mocked below for the
 // register/recover HTTP calls - so stellar.toml discovery is spied on
@@ -48,7 +52,7 @@ describe("useSep30Recovery (js-template, #1242)", () => {
     expect(result.current.error).toBeNull();
   });
 
-  it("register POSTs the signer list to the recovery server", async () => {
+  it("register POSTs the identities to the recovery server", async () => {
     mockFetch.mockResolvedValue(jsonResponse({}));
 
     const { result } = renderHook(() =>
@@ -59,16 +63,16 @@ describe("useSep30Recovery (js-template, #1242)", () => {
       await result.current.register({
         accountId: ACCOUNT_ID,
         authToken: "jwt-token",
-        signers: ["GSIGN1", "GSIGN2"],
+        identities: IDENTITIES,
       });
     });
 
     expect(result.current.error).toBeNull();
     const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe(`${SERVER_URL}/accounts/${ACCOUNT_ID}/signers`);
+    expect(url).toBe(`${SERVER_URL}/accounts/${ACCOUNT_ID}`);
     expect(init.method).toBe("POST");
     expect(init.headers.get("Authorization")).toBe("Bearer jwt-token");
-    expect(JSON.parse(init.body)).toEqual({ signers: ["GSIGN1", "GSIGN2"] });
+    expect(JSON.parse(init.body)).toEqual({ identities: IDENTITIES });
   });
 
   it("register rejects when neither serverUrl nor homeDomain is configured", async () => {
@@ -80,7 +84,7 @@ describe("useSep30Recovery (js-template, #1242)", () => {
         await result.current.register({
           accountId: ACCOUNT_ID,
           authToken: "jwt",
-          signers: ["GSIGN1"],
+          identities: IDENTITIES,
         });
       } catch (err) {
         caught = err as Error;
@@ -106,7 +110,7 @@ describe("useSep30Recovery (js-template, #1242)", () => {
       await result.current.register({
         accountId: ACCOUNT_ID,
         authToken: "jwt",
-        signers: ["GSIGN1"],
+        identities: IDENTITIES,
       });
     });
 
@@ -114,28 +118,30 @@ describe("useSep30Recovery (js-template, #1242)", () => {
     const postCall = mockFetch.mock.calls.find(
       ([, init]: [string, RequestInit]) => init?.method === "POST",
     );
-    expect(postCall?.[0]).toBe(`${SERVER_URL}/accounts/${ACCOUNT_ID}/signers`);
+    expect(postCall?.[0]).toBe(`${SERVER_URL}/accounts/${ACCOUNT_ID}`);
   });
 
-  it("recover POSTs the recovery token and returns the signed transaction", async () => {
-    mockFetch.mockResolvedValue(jsonResponse({ transaction: "AAAAAgAAAAA=" }));
+  it("recover requests a signature and returns it", async () => {
+    mockFetch.mockResolvedValue(jsonResponse({ signature: "SIG" }));
 
     const { result } = renderHook(() =>
       useSep30Recovery({ serverUrl: SERVER_URL }),
     );
 
-    let response: { transaction: string } | undefined;
+    let response: { signature: string } | undefined;
     await act(async () => {
       response = await result.current.recover({
         accountId: ACCOUNT_ID,
-        recoveryToken: "tok-123",
+        authToken: "identity-jwt",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
       });
     });
 
-    expect(response?.transaction).toBe("AAAAAgAAAAA=");
+    expect(response?.signature).toBe("SIG");
     const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe(`${SERVER_URL}/accounts/${ACCOUNT_ID}/recover`);
-    expect(JSON.parse(init.body)).toEqual({ recovery_token: "tok-123" });
+    expect(url).toBe(`${SERVER_URL}/accounts/${ACCOUNT_ID}/sign/GSIGNING`);
+    expect(JSON.parse(init.body)).toEqual({ transaction: "XDR" });
   });
 
   it("recover rejects when neither serverUrl nor homeDomain is configured", async () => {
@@ -146,7 +152,9 @@ describe("useSep30Recovery (js-template, #1242)", () => {
       try {
         await result.current.recover({
           accountId: ACCOUNT_ID,
-          recoveryToken: "tok-123",
+          authToken: "identity-jwt",
+        signingAddress: "GSIGNING",
+        transaction: "XDR",
         });
       } catch (err) {
         caught = err as Error;
@@ -186,7 +194,7 @@ describe("useSep30Recovery (js-template, #1242)", () => {
         await result.current.register({
           accountId: ACCOUNT_ID,
           authToken: "bad-jwt",
-          signers: ["GSIGN1"],
+          identities: IDENTITIES,
         });
       } catch (err) {
         caught = err as Error;
@@ -211,7 +219,7 @@ describe("useSep30Recovery (js-template, #1242)", () => {
         await result.current.register({
           accountId: ACCOUNT_ID,
           authToken: "jwt",
-          signers: ["GSIGN1"],
+          identities: IDENTITIES,
         });
       } catch {
         // expected
@@ -224,7 +232,7 @@ describe("useSep30Recovery (js-template, #1242)", () => {
       await result.current.register({
         accountId: ACCOUNT_ID,
         authToken: "jwt",
-        signers: ["GSIGN1"],
+        identities: IDENTITIES,
       });
     });
     expect(result.current.error).toBeNull();

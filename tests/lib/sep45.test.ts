@@ -7,6 +7,7 @@ import {
   submitSep45Token,
   type Sep45Challenge,
 } from "../../src/templates/default/src/lib/sep45";
+import { clearStellarTomlCache } from "../../src/templates/default/src/lib/sep1";
 
 // `StellarToml.Resolver.resolve` makes a real network call under the hood;
 // spy on just that entry point (rather than mocking the whole module) so
@@ -112,8 +113,31 @@ function encodeEntriesForFixture(
 }
 
 describe("discoverSep45Endpoint", () => {
+  beforeEach(() => {
+    clearStellarTomlCache();
+  });
   afterEach(() => {
     mockResolve.mockReset();
+  });
+
+  it("resolves stellar.toml through the shared sep1 cache", async () => {
+    mockResolve.mockResolvedValue({
+      WEB_AUTH_FOR_CONTRACTS_ENDPOINT: "https://auth.example.com/webauth",
+      WEB_AUTH_CONTRACT_ID: contractId,
+      SIGNING_KEY: serverKp.publicKey(),
+    });
+
+    await discoverSep45Endpoint(HOME_DOMAIN);
+    await discoverSep45Endpoint(HOME_DOMAIN.toUpperCase());
+
+    expect(mockResolve).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a non-domain homeDomain without hitting the resolver", async () => {
+    await expect(
+      discoverSep45Endpoint("https://example.com/path"),
+    ).rejects.toThrow(/not a valid domain/);
+    expect(mockResolve).not.toHaveBeenCalled();
   });
 
   it("extracts the three required SEP-45 fields from stellar.toml", async () => {
@@ -270,6 +294,32 @@ describe("fetchSep45Challenge", () => {
         fetchImpl,
       }),
     ).rejects.toThrow('missing "authorization_entries"');
+  });
+
+  it("surfaces a clear, actionable error (not a cryptic RPC failure) when the contract account doesn't implement web_auth_verify", async () => {
+    // A server that tries to build the challenge against a contract lacking
+    // the well-known `web_auth_verify` entrypoint cannot simulate the
+    // invocation at all; it must reject the challenge request itself
+    // (there is no authorization entry to return). This asserts the client
+    // surfaces that server-reported reason verbatim rather than falling
+    // back to a generic "HTTP 400" or leaking an unparsed simulation
+    // error/trap message to the caller.
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({
+        error: `contract ${contractId} does not implement the web_auth_verify entrypoint required for SEP-45`,
+      }),
+    });
+
+    await expect(
+      fetchSep45Challenge({
+        endpoint: "https://auth.example.com/webauth",
+        account: contractId,
+        homeDomain: HOME_DOMAIN,
+        fetchImpl,
+      }),
+    ).rejects.toThrow("does not implement the web_auth_verify entrypoint");
   });
 
   it("throws when authorization_entries has trailing bytes past the declared entry count", async () => {

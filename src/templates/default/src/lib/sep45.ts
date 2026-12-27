@@ -25,9 +25,9 @@ import {
   xdr,
   Address,
   Keypair,
-  StellarToml,
   type SigningCallback,
 } from '@stellar/stellar-sdk';
+import { fetchStellarToml } from './sep1';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 import jsXdr from '@stellar/js-xdr';
 
@@ -56,7 +56,7 @@ export async function discoverSep45Endpoint(
   homeDomain: string,
   opts: { allowHttp?: boolean } = {},
 ): Promise<Sep45Endpoint> {
-  const toml = await StellarToml.Resolver.resolve(homeDomain, { allowHttp: opts.allowHttp });
+  const toml = await fetchStellarToml(homeDomain, { allowHttp: opts.allowHttp });
 
   const endpoint = toml.WEB_AUTH_FOR_CONTRACTS_ENDPOINT as string | undefined;
   const contractId = toml.WEB_AUTH_CONTRACT_ID as string | undefined;
@@ -107,7 +107,8 @@ export interface Sep45Challenge {
  * @throws if the buffer is malformed or contains trailing bytes past the declared entries.
  */
 function decodeSorobanAuthorizationEntries(raw: string): xdr.SorobanAuthorizationEntry[] {
-  const reader = new XdrReader(Buffer.from(raw, 'base64'));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const reader = new XdrReader(Buffer.from(raw, 'base64')) as any;
   const count = xdr.Uint32.read(reader);
   const entries: xdr.SorobanAuthorizationEntry[] = [];
   for (let i = 0; i < count; i++) {
@@ -124,7 +125,8 @@ function decodeSorobanAuthorizationEntries(raw: string): xdr.SorobanAuthorizatio
  * variable-length array format `decodeSorobanAuthorizationEntries` reads.
  */
 function encodeSorobanAuthorizationEntries(entries: xdr.SorobanAuthorizationEntry[]): string {
-  const writer = new XdrWriter();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const writer = new XdrWriter() as any;
   xdr.Uint32.write(entries.length, writer);
   for (const entry of entries) {
     xdr.SorobanAuthorizationEntry.write(entry, writer);

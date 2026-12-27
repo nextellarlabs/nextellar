@@ -13,10 +13,12 @@ import {
   buildMultisigTransaction,
   createMultisigSession,
   evaluateSignatures,
+  MAX_SIGNATURES,
   MultisigError,
   requiredWeightFor,
   thresholdLevelForOperation,
   thresholdLevelForTransaction,
+  thresholdLevelsBySource,
   type MultisigAccount,
 } from "../../src/templates/default/src/lib/multisig";
 
@@ -316,5 +318,257 @@ describe("multisig (#1059)", () => {
         networkPassphrase: PASSPHRASE,
       }),
     ).toThrow(MultisigError);
+  });
+
+  describe("mixed-source transactions", () => {
+    const secondMaster = kp(10);
+    const dave = kp(11);
+    const eve = kp(12);
+
+    function secondAccount(
+      overrides: Partial<MultisigAccount> = {},
+    ): MultisigAccount {
+      return {
+        id: secondMaster.publicKey(),
+        thresholds: { low_threshold: 1, med_threshold: 2, high_threshold: 3 },
+        signers: [
+          {
+            key: secondMaster.publicKey(),
+            weight: 0,
+            type: "ed25519_public_key",
+          },
+          { key: dave.publicKey(), weight: 1, type: "ed25519_public_key" },
+          { key: eve.publicKey(), weight: 2, type: "ed25519_public_key" },
+        ],
+        ...overrides,
+      };
+    }
+
+    it("groups operations by effective source and keeps at least low for tx source", () => {
+      const tx = paymentTx([
+        Operation.payment({
+          source: secondMaster.publicKey(),
+          destination: outsider.publicKey(),
+          asset: Asset.native(),
+          amount: "5",
+        }),
+        Operation.setOptions({
+          source: secondMaster.publicKey(),
+          signer: { ed25519PublicKey: outsider.publicKey(), weight: 1 },
+        }),
+      ]);
+
+      expect(thresholdLevelsBySource(tx)).toEqual({
+        [master.publicKey()]: "low",
+        [secondMaster.publicKey()]: "high",
+      });
+    });
+
+    it("evaluates each source threshold independently and requires all to be met", () => {
+      const tx = paymentTx([
+        Operation.bumpSequence({ bumpTo: "200" }),
+        Operation.payment({
+          source: secondMaster.publicKey(),
+          destination: outsider.publicKey(),
+          asset: Asset.native(),
+          amount: "5",
+        }),
+      ]);
+
+      const session = createMultisigSession({
+        transaction: tx,
+        networkPassphrase: PASSPHRASE,
+        account: multiSignerAccount(),
+        accounts: [secondAccount()],
+      });
+
+      // Master only needs low (1), secondMaster needs medium (2).
+      let status = session.signWith(alice);
+      expect(status.thresholdLevel).toBe("low");
+      expect(status.signedWeight).toBe(1);
+      expect(status.thresholdMet).toBe(false);
+      expect(status.unknownSignatures).toBe(0);
+      expect(status.sourceStatuses).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: master.publicKey(),
+            thresholdLevel: "low",
+            thresholdMet: true,
+          }),
+          expect.objectContaining({
+            source: secondMaster.publicKey(),
+            thresholdLevel: "medium",
+            requiredWeight: 2,
+            signedWeight: 0,
+            thresholdMet: false,
+          }),
+        ]),
+      );
+
+      // Dave (weight 1) is not enough for secondMaster's medium threshold (2).
+      status = session.signWith(dave);
+      expect(status.thresholdMet).toBe(false);
+      expect(status.unknownSignatures).toBe(0);
+
+      // Eve (weight 2) satisfies secondMaster's medium threshold; both sources are now met.
+      status = session.signWith(eve);
+      expect(status.thresholdMet).toBe(true);
+      expect(status.unknownSignatures).toBe(0);
+    });
+
+    it("marks missing operation source accounts as unmet", () => {
+      const tx = paymentTx([
+        Operation.bumpSequence({ bumpTo: "200" }),
+        Operation.payment({
+          source: secondMaster.publicKey(),
+          destination: outsider.publicKey(),
+          asset: Asset.native(),
+          amount: "5",
+        }),
+      ]);
+
+      // Only the transaction source account is provided.
+      const session = createMultisigSession({
+        transaction: tx,
+        networkPassphrase: PASSPHRASE,
+        account: multiSignerAccount(),
+      });
+
+      const status = session.signWith(alice);
+      expect(status.signedWeight).toBe(1);
+      expect(status.thresholdMet).toBe(false);
+      expect(
+        status.sourceStatuses.find(
+          (s) => s.source === secondMaster.publicKey(),
+        ),
+      ).toMatchObject({
+        source: secondMaster.publicKey(),
+        thresholdLevel: "medium",
+        thresholdMet: false,
+        missingAccount: true,
+      });
+    });
+  });
+
+  describe("fee-bump transactions", () => {
+    const feeSource = kp(20);
+
+    function wrapFeeBump(inner: ReturnType<typeof paymentTx>) {
+      return TransactionBuilder.buildFeeBumpTransaction(
+        feeSource.publicKey(),
+        "1000",
+        inner,
+        PASSPHRASE,
+      );
+    }
+
+    it("uses the inner transaction hash, operations, and signatures consistently", () => {
+      const inner = paymentTx();
+      const feeBump = wrapFeeBump(inner);
+
+      const session = createMultisigSession({
+        transaction: feeBump,
+        networkPassphrase: PASSPHRASE,
+        account: multiSignerAccount(),
+      });
+
+      // Co-signers sign the inner transaction XDR.
+      const aliceSignedInner = signedCopy(inner.toXDR(), alice);
+      let status = session.addSignedXdr(aliceSignedInner);
+      expect(status.signedWeight).toBe(1);
+      expect(status.thresholdMet).toBe(false);
+
+      // Co-signer can also return a fee-bump wrapping the signed inner tx.
+      const bobInner = TransactionBuilder.fromXDR(inner.toXDR(), PASSPHRASE);
+      bobInner.sign(bob);
+      const bobFeeBumpXdr = wrapFeeBump(
+        bobInner as ReturnType<typeof paymentTx>,
+      ).toXDR();
+
+      status = session.addSignedXdr(bobFeeBumpXdr);
+      expect(status.signedWeight).toBe(2);
+      expect(status.thresholdMet).toBe(true);
+      expect(status.unknownSignatures).toBe(0);
+
+      // Re-parsing the session XDR preserves the inner signatures and verifies.
+      const reparsed = TransactionBuilder.fromXDR(session.toXDR(), PASSPHRASE);
+      expect(
+        evaluateSignatures(reparsed, multiSignerAccount()).thresholdMet,
+      ).toBe(true);
+    });
+
+    it("does not count outer fee-bump signatures toward inner transaction signers", () => {
+      const inner = paymentTx();
+      const feeBump = wrapFeeBump(inner);
+      // Signing the outer fee-bump with alice signs the outer hash, not the inner hash.
+      feeBump.sign(alice);
+
+      const status = evaluateSignatures(feeBump, multiSignerAccount());
+      expect(status.signedWeight).toBe(0);
+      expect(status.thresholdMet).toBe(false);
+    });
+
+    it("rejects a fee-bump wrapping a different inner transaction", () => {
+      const inner = paymentTx();
+      const feeBump = wrapFeeBump(inner);
+      const session = createMultisigSession({
+        transaction: feeBump,
+        networkPassphrase: PASSPHRASE,
+        account: multiSignerAccount(),
+      });
+
+      const otherInner = buildMultisigTransaction({
+        source: new Account(master.publicKey(), "500"),
+        operations: [Operation.bumpSequence({ bumpTo: "900" })],
+        networkPassphrase: PASSPHRASE,
+      });
+      otherInner.sign(alice);
+      const otherFeeBump = wrapFeeBump(otherInner);
+
+      expect(() => session.addSignedXdr(otherFeeBump.toXDR())).toThrow(
+        MultisigError,
+      );
+    });
+  });
+
+  describe("20-signature limit", () => {
+    it("allows up to 20 unique signatures and deduplicates repeats at the cap", () => {
+      const unsigned = paymentTx().toXDR();
+      const session = createMultisigSession({
+        transaction: unsigned,
+        networkPassphrase: PASSPHRASE,
+        account: multiSignerAccount(),
+      });
+
+      const signers = Array.from({ length: MAX_SIGNATURES }, (_, i) =>
+        kp(30 + i),
+      );
+      for (const s of signers) {
+        session.addSignedXdr(signedCopy(unsigned, s));
+      }
+      expect(session.transaction.signatures).toHaveLength(MAX_SIGNATURES);
+
+      // Re-adding an already-present signature at the cap is a no-op and succeeds.
+      expect(() =>
+        session.addSignedXdr(signedCopy(unsigned, signers[0])),
+      ).not.toThrow();
+      expect(session.transaction.signatures).toHaveLength(MAX_SIGNATURES);
+
+      // Adding a 21st unique signature throws MultisigError and leaves signatures intact.
+      const extraSigner = kp(99);
+      expect(() =>
+        session.addSignedXdr(signedCopy(unsigned, extraSigner)),
+      ).toThrow(MultisigError);
+      expect(session.transaction.signatures).toHaveLength(MAX_SIGNATURES);
+
+      // signWith and addSignature also enforce the 20-signature cap.
+      expect(() => session.signWith(extraSigner)).toThrow(MultisigError);
+      const rawSig = extraSigner
+        .sign(session.transaction.hash())
+        .toString("base64");
+      expect(() =>
+        session.addSignature(extraSigner.publicKey(), rawSig),
+      ).toThrow(MultisigError);
+    });
   });
 });

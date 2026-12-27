@@ -2,6 +2,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Horizon, Keypair, TransactionBuilder, Operation, Networks, Asset, BASE_FEE, Transaction } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
+import { decodeResultCodes } from '../lib/stellarResultCodes';
 // Default configuration
 const DEFAULT_HORIZON_URL = 'https://horizon-testnet.stellar.org';
 const DEFAULT_NETWORK = 'TESTNET';
@@ -359,7 +360,7 @@ export function useTrustlines(publicKey, options = {}) {
             let errorMessage = 'Change trust transaction failed';
             if (errorObj?.response?.data?.extras?.result_codes) {
                 const codes = errorObj.response.data.extras.result_codes;
-                errorMessage = `Transaction failed - ${codes.transaction || codes.operations?.join(', ') || 'Unknown error'}`;
+                errorMessage = decodeResultCodes(codes).reason;
             }
             else if (errorObj?.response?.status === 400) {
                 errorMessage = 'Invalid transaction format or content';

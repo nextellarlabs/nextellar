@@ -11,6 +11,7 @@ import {
   Operation,
   BASE_FEE,
 } from "@stellar/stellar-sdk";
+import { useWalletConfig } from "../contexts";
 import { isValidContractId } from "./useSorobanContract";
 
 /**
@@ -101,9 +102,10 @@ function toWasmHashBuffer(newWasmHash: Buffer | string): Buffer {
 export function useContractUpgrade(
   opts: ContractUpgradeOptions,
 ): ContractUpgradeReturn {
+  const providerConfig = useWalletConfig();
   const {
     contractId,
-    sorobanRpc = "https://soroban-testnet.stellar.org",
+    sorobanRpc,
     network = "TESTNET",
   } = opts;
 
@@ -119,7 +121,12 @@ export function useContractUpgrade(
   const networkPassphrase =
     network === "TESTNET" ? Networks.TESTNET : Networks.PUBLIC;
 
-  const rpcServer = useMemo(() => new rpc.Server(sorobanRpc), [sorobanRpc]);
+  const resolvedSorobanRpc =
+    sorobanRpc ?? providerConfig?.sorobanUrl ?? "https://soroban-testnet.stellar.org";
+  const rpcServer = useMemo(
+    () => new rpc.Server(resolvedSorobanRpc),
+    [resolvedSorobanRpc],
+  );
 
   // ── buildUpgradeXDR ────────────────────────────────────────────────────────
 

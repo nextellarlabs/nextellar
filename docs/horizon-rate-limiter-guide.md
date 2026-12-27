@@ -8,16 +8,18 @@ guard behaves, and how to tune it for a high-traffic app.
 
 ## What it does
 
-`HorizonRateLimiter` is a small client-side token-bucket-style guard:
+`HorizonRateLimiter` is a client-side sliding-window rate-limit guard:
 
-- It tracks how many requests have gone out in a rolling time window.
-- If a request would exceed the configured limit for that window, calls
+- It records each completed request timestamp into a sliding time window (`windowMs`) after the request settles.
+- If a request would exceed `maxRequestsPerWindow` within that sliding window, calls
   through `execute()` are rejected immediately (no request is sent) with a
-  "wait N seconds" error, instead of letting the request go out and hit a
+  "wait N seconds" error computed from the time remaining until the oldest blocking
+  request leaves the window, instead of letting the request go out and hit a
   real `429` from Horizon.
 - If Horizon *does* return a `429` (e.g. because another client or tab is
-  sharing the same IP), the limiter detects it, honors any `Retry-After`
-  header Horizon sends, and enters a cooldown — all calls through `execute()`
+  sharing the same IP), the limiter detects it, reads `Retry-After` from either
+  a Fetch `Headers` instance or a plain/Axios-style header object (supporting both
+  delta-seconds and HTTP-date formats), and enters a cooldown — all calls through `execute()`
   fail fast until the cooldown elapses, rather than retrying into more
   `429`s.
 
@@ -93,16 +95,19 @@ async function pollAccount(accountId: string) {
 ## API reference
 
 - `execute<T>(fn: () => Promise<T>): Promise<T>` — runs `fn` if under the
-  rate limit and not in a cooldown; otherwise throws immediately without
-  calling `fn`. If `fn` throws with a `429` status, records the cooldown
-  automatically (using `Retry-After` when present).
+  sliding-window limit and not in a cooldown, recording the request timestamp
+  after `fn` completes; otherwise throws immediately without calling `fn`. If
+  `fn` throws with a `429` status, reads `Retry-After` (delta-seconds or
+  HTTP-date from `Headers` or plain header maps) and records the cooldown
+  automatically.
 - `isRateLimited(): boolean` — true if currently in a `429` cooldown or the
-  rolling window is full.
+  sliding window is full.
 - `getRemainingCooldownMs(): number` — ms remaining in an active `429`
   cooldown, or `0`.
-- `record429(retryAfterSeconds?: number): void` — manually record a `429`
-  (mainly useful if you're calling Horizon outside of `execute()` and want to
-  feed the result back into the shared guard).
+- `getWaitTimeMs(): number` — real ms remaining until either an active `429`
+  cooldown expires or the sliding window frees a slot (whichever is greater), or `0`.
+- `record429(retryAfter?: number | string): void` — manually record a `429`
+  from numeric seconds or a `Retry-After` header string (delta-seconds or HTTP-date).
 - `reset(): void` — clears the request window and any active cooldown.
 
 ## Related
