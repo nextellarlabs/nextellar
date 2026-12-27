@@ -50,10 +50,16 @@ export interface MockWalletState {
   balances: MockBalance[];
   accounts: MockWalletAccount[];
   currentAccountIndex: number;
-  connect: () => Promise<void>;
+  connect: (walletId?: string) => Promise<void>;
   disconnect: () => void;
   refreshBalances: () => Promise<void>;
   switchAccount: (address: string) => Promise<void>;
+  /** See WalletProvider's own WalletContextState (#911). */
+  getWallets?: () => Promise<
+    Array<{ id: string; name: string; icon: string; isAvailable: boolean; url?: string }>
+  >;
+  /** See WalletProvider's own WalletContextState (#910). */
+  reconnecting?: boolean;
   /** See WalletProvider's own WalletContextState (#1072). */
   walletNetworkPassphrase?: string;
   networkMismatch?: boolean;
@@ -84,22 +90,8 @@ export function isUnsignedFeeBumpResult(
 }
 
 export const WalletContext = createContext<WalletContextState | undefined>(undefined);
-export const WalletConfigContext = createContext<unknown>(undefined);
 
-/**
- * Mirrors WalletProvider's real `isUnsignedFeeBumpResult` type guard so
- * components importing it through `../contexts` (e.g. the default template's
- * SendForm, which branches on a fee-bump result) keep working under this
- * mock — loose on purpose, matching this file's other intentionally-loose
- * context shapes.
- */
-export function isUnsignedFeeBumpResult(value: unknown): boolean {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as { requiresSponsorSignature?: unknown }).requiresSponsorSignature === true
-  );
-}
+export const WalletConfigContext = createContext<unknown>(undefined);
 
 export function useWalletConfig() {
   return undefined;

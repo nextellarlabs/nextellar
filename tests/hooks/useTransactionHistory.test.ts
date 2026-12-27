@@ -36,6 +36,7 @@ const {
 // Import the REAL hook – its SDK dependency is resolved to the shared mock.
 const { useTransactionHistory } =
   await import("../../src/templates/default/src/hooks/useTransactionHistory.js");
+const { globalHorizonRateLimiter } = await import("../../src/templates/default/src/lib/horizonRateLimiter.js");
 
 // ── Test fixtures ─────────────────────────────────────────────────────────────
 
@@ -46,6 +47,7 @@ describe("useTransactionHistory (Template Hook)", () => {
   let consoleWarnSpy: ReturnType<typeof jest.spyOn>;
 
   beforeEach(() => {
+    globalHorizonRateLimiter.reset();
     jest.clearAllMocks();
     restoreConsole = silenceConsole(["error"]);
     consoleWarnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});

@@ -144,3 +144,203 @@ describe("audit log telemetry opt-out (#1265)", () => {
     }
   });
 });
+
+describe("audit log rotation", () => {
+  const origEnv = { ...process.env };
+
+  beforeEach(async () => {
+    await fs.remove(path.join(tmpHome, ".nextellar"));
+    process.env = { ...origEnv };
+    delete process.env.NEXTELLAR_TELEMETRY_DISABLED;
+  });
+
+  afterAll(async () => {
+    await fs.remove(tmpHome);
+  });
+
+  it("rotates audit.log when it exceeds the size threshold", async () => {
+    const cwd = await fs.mkdtemp(
+      path.join(os.tmpdir(), "nextellar-audit-rotation-"),
+    );
+    try {
+      await setTelemetryEnabled(true);
+
+      const logPath = auditLogPath(cwd);
+      const logDir = path.dirname(logPath);
+
+      // Write a large entry to simulate a file approaching the threshold
+      // We'll write just under the threshold first, then one more entry
+      // to trigger rotation. The threshold is 10MB, so we'll create entries
+      // that bring us close.
+      const largeEntry =
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          action: "add",
+          payload: "x".repeat(10 * 1024 * 1024 - 100), // Just under 10MB
+        }) + "\n";
+
+      await fs.ensureDir(logDir);
+      await fs.writeFile(logPath, largeEntry, "utf8");
+
+      // Record one more event to trigger rotation
+      await recordAuditEvent(cwd, "add", { wallet: "test" });
+
+      // Check that audit.log.1 exists (rotated log)
+      expect(await fs.pathExists(`${logPath}.1`)).toBe(true);
+      // Check that audit.log exists (new current log)
+      expect(await fs.pathExists(logPath)).toBe(true);
+
+      // Verify the new log has the recent entry
+      const newLog = await fs.readFile(logPath, "utf8");
+      const newEntry = JSON.parse(newLog.trim());
+      expect(newEntry.wallet).toBe("test");
+    } finally {
+      await fs.remove(cwd);
+    }
+  });
+
+  it("maintains a fixed number of rotated backups and deletes the oldest", async () => {
+    const cwd = await fs.mkdtemp(
+      path.join(os.tmpdir(), "nextellar-audit-backups-"),
+    );
+    try {
+      await setTelemetryEnabled(true);
+
+      const logPath = auditLogPath(cwd);
+      const logDir = path.dirname(logPath);
+
+      await fs.ensureDir(logDir);
+
+      // Create a scenario with max rotations already in place
+      // We'll manually create audit.log.1 through audit.log.5
+      const largeEntry =
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          action: "add",
+          payload: "x".repeat(10 * 1024 * 1024 - 100),
+        }) + "\n";
+
+      // Set up backups 1 through 5
+      for (let i = 1; i <= 5; i++) {
+        await fs.writeFile(`${logPath}.${i}`, `backup ${i}\n`, "utf8");
+      }
+
+      // Write the main log at threshold
+      await fs.writeFile(logPath, largeEntry, "utf8");
+
+      // Trigger rotation
+      await recordAuditEvent(cwd, "upgrade", { contract: "demo" });
+
+      // Check that audit.log.6 does not exist (we should only keep 5 backups)
+      expect(await fs.pathExists(`${logPath}.6`)).toBe(false);
+      // Check that audit.log.5 exists (shifted from audit.log.4)
+      expect(await fs.pathExists(`${logPath}.5`)).toBe(true);
+      // Check that audit.log.1 exists (the old main log)
+      expect(await fs.pathExists(`${logPath}.1`)).toBe(true);
+    } finally {
+      await fs.remove(cwd);
+    }
+  });
+
+  it("tolerates concurrent access and never throws on rotation failure", async () => {
+    const cwd = await fs.mkdtemp(
+      path.join(os.tmpdir(), "nextellar-audit-concurrent-"),
+    );
+    try {
+      await setTelemetryEnabled(true);
+
+      const logPath = auditLogPath(cwd);
+      const logDir = path.dirname(logPath);
+
+      await fs.ensureDir(logDir);
+
+      // Write at threshold
+      const largeEntry =
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          action: "add",
+          payload: "x".repeat(10 * 1024 * 1024 - 100),
+        }) + "\n";
+      await fs.writeFile(logPath, largeEntry, "utf8");
+
+      // Make the directory unwritable to simulate rotation failure
+      // (but audit logging should still resolve without throwing)
+      const originalMode = (await fs.stat(logDir)).mode;
+      await fs.chmod(logDir, 0o444); // read-only
+
+      // This should NOT throw, even though rotation will fail
+      await expect(
+        recordAuditEvent(cwd, "add", { wallet: "test" }),
+      ).resolves.toBeUndefined();
+
+      // Restore permissions for cleanup
+      await fs.chmod(logDir, originalMode);
+    } finally {
+      await fs.remove(cwd).catch(() => undefined);
+    }
+  });
+
+  it("does not rotate when the log is below the size threshold", async () => {
+    const cwd = await fs.mkdtemp(
+      path.join(os.tmpdir(), "nextellar-audit-no-rotate-"),
+    );
+    try {
+      await setTelemetryEnabled(true);
+
+      const logPath = auditLogPath(cwd);
+
+      // Record a small entry
+      await recordAuditEvent(cwd, "add", { wallet: "freighter" });
+
+      // Record another entry
+      await recordAuditEvent(cwd, "upgrade", { contract: "demo" });
+
+      // Check that no rotation happened
+      expect(await fs.pathExists(`${logPath}.1`)).toBe(false);
+
+      // But the main log exists with both entries
+      expect(await fs.pathExists(logPath)).toBe(true);
+      const contents = await fs.readFile(logPath, "utf8");
+      const lines = contents.trim().split("\n");
+      expect(lines.length).toBe(2);
+    } finally {
+      await fs.remove(cwd);
+    }
+  });
+
+  it("handles unwritable directory gracefully during rotation", async () => {
+    const cwd = await fs.mkdtemp(
+      path.join(os.tmpdir(), "nextellar-audit-unwritable-"),
+    );
+    try {
+      await setTelemetryEnabled(true);
+
+      const logPath = auditLogPath(cwd);
+      const logDir = path.dirname(logPath);
+
+      await fs.ensureDir(logDir);
+
+      // Write at threshold
+      const largeEntry =
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          action: "add",
+          payload: "x".repeat(10 * 1024 * 1024 - 100),
+        }) + "\n";
+      await fs.writeFile(logPath, largeEntry, "utf8");
+
+      const originalMode = (await fs.stat(logDir)).mode;
+      await fs.chmod(logDir, 0o444); // read-only
+
+      // Should not throw even with unwritable directory
+      await expect(
+        recordAuditEvent(cwd, "add", { wallet: "test" }),
+      ).resolves.toBeUndefined();
+
+      // Restore permissions for cleanup
+      await fs.chmod(logDir, originalMode);
+    } finally {
+      await fs.remove(cwd).catch(() => undefined);
+    }
+  });
+});

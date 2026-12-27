@@ -7,6 +7,7 @@ import {
   submitSep45Token,
   type Sep45Challenge,
 } from "../../src/templates/default/src/lib/sep45";
+import { clearStellarTomlCache } from "../../src/templates/default/src/lib/sep1";
 
 // `StellarToml.Resolver.resolve` makes a real network call under the hood;
 // spy on just that entry point (rather than mocking the whole module) so
@@ -112,8 +113,31 @@ function encodeEntriesForFixture(
 }
 
 describe("discoverSep45Endpoint", () => {
+  beforeEach(() => {
+    clearStellarTomlCache();
+  });
   afterEach(() => {
     mockResolve.mockReset();
+  });
+
+  it("resolves stellar.toml through the shared sep1 cache", async () => {
+    mockResolve.mockResolvedValue({
+      WEB_AUTH_FOR_CONTRACTS_ENDPOINT: "https://auth.example.com/webauth",
+      WEB_AUTH_CONTRACT_ID: contractId,
+      SIGNING_KEY: serverKp.publicKey(),
+    });
+
+    await discoverSep45Endpoint(HOME_DOMAIN);
+    await discoverSep45Endpoint(HOME_DOMAIN.toUpperCase());
+
+    expect(mockResolve).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a non-domain homeDomain without hitting the resolver", async () => {
+    await expect(
+      discoverSep45Endpoint("https://example.com/path"),
+    ).rejects.toThrow(/not a valid domain/);
+    expect(mockResolve).not.toHaveBeenCalled();
   });
 
   it("extracts the three required SEP-45 fields from stellar.toml", async () => {

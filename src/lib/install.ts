@@ -5,7 +5,29 @@ import pc from "picocolors";
 import ora from "ora";
 import { printWarning } from "./feedback.js";
 
-export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
+export const SUPPORTED_PACKAGE_MANAGERS = [
+  "npm",
+  "yarn",
+  "pnpm",
+  "bun",
+] as const;
+
+export type PackageManager = (typeof SUPPORTED_PACKAGE_MANAGERS)[number];
+
+/**
+ * Normalizes and validates a package manager name.
+ * Trims surrounding whitespace, normalizes case, and throws a descriptive
+ * error listing supported values when the input is not supported.
+ */
+export function validatePackageManager(value: string): PackageManager {
+  const normalized = value.trim().toLowerCase();
+  if ((SUPPORTED_PACKAGE_MANAGERS as readonly string[]).includes(normalized)) {
+    return normalized as PackageManager;
+  }
+  throw new Error(
+    `Unsupported package manager "${value}". Supported package managers: ${SUPPORTED_PACKAGE_MANAGERS.join(", ")}.`,
+  );
+}
 
 export interface InstallOptions {
   cwd: string;
@@ -34,8 +56,8 @@ export function detectPackageManager(
   packageManager?: string,
 ): PackageManager {
   // 1. Explicit flag takes precedence
-  if (packageManager) {
-    return packageManager as PackageManager;
+  if (packageManager !== undefined) {
+    return validatePackageManager(packageManager);
   }
 
   // 2. Check npm_config_user_agent (set by package managers when running scripts)
@@ -79,6 +101,25 @@ export function getInstallCommand(
 }
 
 /**
+ * Returns the add-package command and arguments for the given package manager
+ */
+export function getAddCommand(
+  packageManager: PackageManager,
+  packages: string[],
+): [string, string[]] {
+  switch (packageManager) {
+    case "npm":
+      return ["npm", ["install", "--no-audit", "--no-fund", ...packages]];
+    case "yarn":
+      return ["yarn", ["add", "--non-interactive", ...packages]];
+    case "pnpm":
+      return ["pnpm", ["add", ...packages]];
+    case "bun":
+      return ["bun", ["add", ...packages]];
+  }
+}
+
+/**
  * Common network/registry failure signatures worth calling out explicitly
  * rather than leaving the user to decode a raw npm/yarn/pnpm stack trace
  * (#673). Matched against the install error's message.
@@ -116,6 +157,23 @@ export function networkErrorHint(
   if (!errorMessage) return undefined;
   return NETWORK_ERROR_HINTS.find(({ pattern }) => pattern.test(errorMessage))
     ?.hint;
+}
+
+/**
+ * Formats the manual recovery command for a failed dependency installation.
+ * Paths are relative to the caller's current directory and quoted when needed.
+ */
+export function formatInstallRemediation(
+  cwd: string,
+  packageManager: string,
+): string {
+  // Forward slashes work for cd in every shell, including on Windows.
+  const relativeDir =
+    path.relative(process.cwd(), cwd).split(path.sep).join("/") || ".";
+  const quotedDir = relativeDir.includes(" ")
+    ? JSON.stringify(relativeDir)
+    : relativeDir;
+  return "cd " + quotedDir + "\n" + packageManager + " install";
 }
 
 /**
@@ -168,10 +226,14 @@ export async function runInstall(
     // Save detailed error log
     const logPath = await saveInstallLog(cwd, error, packageManager);
 
-    // Provide helpful remediation instructions
+    // Keep this command identical to the scaffold-level install failure guidance.
     console.error("\n🔧 To resolve this issue:");
-    console.error(`   cd ${path.basename(cwd)}`);
-    console.error(`   ${command} ${args.join(" ")}`);
+    console.error(
+      formatInstallRemediation(cwd, packageManager)
+        .split("\n")
+        .map((line) => "   " + line)
+        .join("\n"),
+    );
 
     const hint = networkErrorHint(errorMessage);
     if (hint) {

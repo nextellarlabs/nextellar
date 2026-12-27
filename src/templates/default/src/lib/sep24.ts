@@ -183,12 +183,13 @@ export async function startSep24Interactive(
   if (!authToken) throw new Sep24Error("startSep24Interactive: a SEP-10 authToken is required.");
   if (!assetCode) throw new Sep24Error("startSep24Interactive: assetCode is required.");
 
-  const body: Record<string, string> = { asset_code: assetCode };
+  // Extras are caller-provided optional fields; protocol-owned fields must win
+  // so an accidental collision cannot redirect the transfer request.
+  const body: Record<string, string> = { ...(params.extra ?? {}), asset_code: assetCode };
   if (params.assetIssuer) body.asset_issuer = params.assetIssuer;
   if (params.account) body.account = params.account;
   if (params.amount) body.amount = params.amount;
   if (params.lang) body.lang = params.lang;
-  Object.assign(body, params.extra ?? {});
 
   const res = await fetchImpl(joinUrl(transferServer, `/transactions/${kind}/interactive`), {
     method: "POST",
@@ -203,11 +204,25 @@ export async function startSep24Interactive(
     throw new Sep24Error(`SEP-24 ${kind} request failed: ${await readError(res)}`, res.status);
   }
 
-  const json = (await res.json()) as Partial<Sep24InteractiveResponse>;
+  let json: Partial<Sep24InteractiveResponse>;
+  try {
+    json = (await res.json()) as Partial<Sep24InteractiveResponse>;
+  } catch {
+    throw new Sep24Error("SEP-24: anchor returned invalid JSON.");
+  }
   if (json.type !== "interactive_customer_info_needed" || !json.url || !json.id) {
     throw new Sep24Error("SEP-24: anchor did not return an interactive URL.");
   }
-  assertSafeInteractiveUrl(json.url);
+  const interactiveUrl = assertSafeInteractiveUrl(json.url);
+  let transferOrigin: string;
+  try {
+    transferOrigin = new URL(transferServer).origin;
+  } catch {
+    throw new Sep24Error("SEP-24: transfer server URL is invalid.");
+  }
+  if (interactiveUrl.origin !== transferOrigin) {
+    throw new Sep24Error("SEP-24: interactive URL must use the transfer server origin.");
+  }
   return { type: json.type, url: json.url, id: json.id };
 }
 

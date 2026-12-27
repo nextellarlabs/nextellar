@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import fs from "fs-extra";
 import os from "os";
+import { createHash } from "node:crypto";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -119,6 +120,24 @@ describe("scaffold integration", () => {
 
     const target = path.join(parent, appName);
     expect(await fs.pathExists(target)).toBe(true);
+    const config = await fs.readJson(
+      path.join(target, ".nextellar/config.json"),
+    );
+
+    expect(config.templateHashes).toBeDefined();
+    expect(config.templateHashes["lib/stellar-wallet-kit.ts"]).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+
+    const generatedFile = await fs.readFile(
+      path.join(target, "src/lib/stellar-wallet-kit.ts"),
+    );
+
+    const expectedHash = createHash("sha256")
+      .update(generatedFile)
+      .digest("hex");
+
+    expect(config.fileHashes["lib/stellar-wallet-kit.ts"]).toBe(expectedHash);
 
     // README should have app name substituted
     const readme = await fs.readFile(path.join(target, "README.md"), "utf8");
@@ -178,7 +197,9 @@ describe("scaffold integration", () => {
       path.join(target, "src/lib/stellar-wallet-kit.ts"),
       "utf8",
     );
-    expect(kitFile).toContain("network: ('PUBLIC' as string) === 'PUBLIC'");
+    expect(kitFile).toContain(
+      "const targetNetwork = network || (('PUBLIC' as string) === 'PUBLIC' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET);",
+    );
   });
 
   test("uses the default TypeScript template when no template is provided", async () => {
@@ -199,6 +220,69 @@ describe("scaffold integration", () => {
 
     const packageJson = await fs.readJson(path.join(target, "package.json"));
     expect(packageJson.name).toBe(appName);
+  });
+
+  describe("devcontainer option (#1495)", () => {
+    test("adds the devcontainer setup when requested", async () => {
+      origCwd = process.cwd();
+      const parent = await makeTempParent();
+      process.chdir(parent);
+
+      const appName = "devcontainer-app";
+      await scaffold({
+        appName,
+        useTs: false,
+        template: "minimal",
+        withDevcontainer: true,
+        skipInstall: true,
+      });
+
+      const target = path.join(parent, appName);
+      const devcontainer = await fs.readJson(
+        path.join(target, ".devcontainer/devcontainer.json"),
+      );
+      const compose = await fs.readFile(
+        path.join(target, "docker-compose.local-stellar.yml"),
+        "utf8",
+      );
+
+      expect(devcontainer.dockerComposeFile).toBe(
+        "../docker-compose.local-stellar.yml",
+      );
+      expect(devcontainer.service).toBe("app");
+      expect(devcontainer.postCreateCommand).toContain("npm install");
+      expect(devcontainer.postCreateCommand).toContain(
+        "cargo install --locked stellar-cli",
+      );
+      expect(compose).toContain("stellar/quickstart");
+      expect(compose).toContain("stellar-local:");
+    });
+
+    test("does not add devcontainer files unless requested", async () => {
+      origCwd = process.cwd();
+      const parent = await makeTempParent();
+      process.chdir(parent);
+
+      const appName = "no-devcontainer-app";
+      await scaffold({
+        appName,
+        useTs: true,
+        template: "default",
+        skipInstall: true,
+      });
+
+      const target = path.join(parent, appName);
+      expect(
+        await fs.pathExists(
+          path.join(target, ".devcontainer/devcontainer.json"),
+        ),
+      ).toBe(false);
+      expect(
+        await fs.pathExists(
+          path.join(target, "docker-compose.local-stellar.yml"),
+        ),
+      ).toBe(false);
+    });
   });
 
   test("throws when target directory already exists without force and leaves it untouched", async () => {

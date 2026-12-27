@@ -5,6 +5,7 @@ import {
   discoverSep30RecoveryServer,
   recoverSep30Account,
   registerSep30Account,
+  type Sep30Identity,
   type Sep30RecoverResponse,
   type Sep30RecoveryServer,
 } from '../lib/sep30';
@@ -19,12 +20,14 @@ export interface UseSep30RecoveryReturn {
   register: (params: {
     accountId: string;
     authToken: string;
-    signers: string[];
+    identities: Sep30Identity[];
     serverUrl?: string;
   }) => Promise<void>;
   recover: (params: {
     accountId: string;
-    recoveryToken: string;
+    authToken: string;
+    signingAddress: string;
+    transaction: string;
     serverUrl?: string;
   }) => Promise<Sep30RecoverResponse>;
   loading: boolean;
@@ -63,7 +66,7 @@ export function useSep30Recovery(
     async (params: {
       accountId: string;
       authToken: string;
-      signers: string[];
+      identities: Sep30Identity[];
       serverUrl?: string;
     }) => {
       const serverUrl = resolveServerUrl(params.serverUrl);
@@ -80,7 +83,7 @@ export function useSep30Recovery(
           serverUrl: url,
           accountId: params.accountId,
           authToken: params.authToken,
-          signers: params.signers,
+          identities: params.identities,
         });
       } catch (err) {
         const e = err instanceof Error ? err : new Error(String(err));
@@ -96,7 +99,9 @@ export function useSep30Recovery(
   const recover = useCallback(
     async (params: {
       accountId: string;
-      recoveryToken: string;
+      authToken: string;
+    signingAddress: string;
+    transaction: string;
       serverUrl?: string;
     }) => {
       const serverUrl = resolveServerUrl(params.serverUrl);
@@ -112,7 +117,9 @@ export function useSep30Recovery(
         return await recoverSep30Account({
           serverUrl: url,
           accountId: params.accountId,
-          recoveryToken: params.recoveryToken,
+          authToken: params.authToken,
+          signingAddress: params.signingAddress,
+          transaction: params.transaction,
         });
       } catch (err) {
         const e = err instanceof Error ? err : new Error(String(err));

@@ -7,9 +7,14 @@ import ora from "ora";
 import {
   getFeature,
   resolveFeatureWithDeps,
+  SUPPORT_FILES,
   type FeatureDef,
 } from "./features.js";
-import { detectPackageManager } from "./install.js";
+import {
+  detectPackageManager,
+  getAddCommand,
+  validatePackageManager,
+} from "./install.js";
 import { printError } from "./feedback.js";
 import { recordAuditEvent } from "./audit-log.js";
 
@@ -94,10 +99,80 @@ export async function resolveProjectTemplate(
   return { name, dir, defaultDir };
 }
 
+/** Reads a template directory's package.json, or {} if it is missing/unreadable. */
+async function readTemplatePackageJson(
+  templateDir: string,
+): Promise<Record<string, unknown>> {
+  try {
+    return await fs.readJson(path.join(templateDir, "package.json"));
+  } catch {
+    return {};
+  }
+}
+
+function getDependencyRange(
+  pkgJson: Record<string, unknown>,
+  name: string,
+): string | null {
+  const deps = {
+    ...((pkgJson.dependencies as Record<string, string>) || {}),
+    ...((pkgJson.devDependencies as Record<string, string>) || {}),
+  };
+  return typeof deps[name] === "string" ? deps[name] : null;
+}
+
+/**
+ * Resolves the version range a dependency should be installed at: the range
+ * declared in the project's template package.json, falling back to the
+ * default template's package.json when the project template doesn't declare
+ * it (e.g. a feature whose files were backfilled from the default template).
+ * Returns null when neither template declares the dependency, in which case
+ * the caller installs the bare package name (whatever npm resolves as latest).
+ */
+async function resolveDependencyRange(
+  template: ResolvedTemplate,
+  name: string,
+): Promise<string | null> {
+  const templatePkg = await readTemplatePackageJson(template.dir);
+  const range = getDependencyRange(templatePkg, name);
+  if (range) return range;
+
+  if (template.dir === template.defaultDir) return null;
+
+  const defaultPkg = await readTemplatePackageJson(template.defaultDir);
+  return getDependencyRange(defaultPkg, name);
+}
+
+/** Extracts the leading major version number from a semver range, e.g. "^14.1.0" -> 14, ">=1.0.0 <2.0.0" -> 1. Returns null for ranges with no leading number (e.g. "*", "latest"). */
+function extractMajorVersion(range: string): number | null {
+  const match = range.trim().match(/(\d+)/);
+  return match ? parseInt(match[1], 10) : null;
+}
+
+/**
+ * A deliberately simple compatibility check (major-version comparison, not
+ * full semver range intersection — this CLI has no semver dependency) used
+ * only to decide whether to warn, never to block. When either range's major
+ * version can't be read (e.g. "*", "latest"), assume compatible rather than
+ * warn on something we can't actually evaluate.
+ */
+function rangesLikelyIncompatible(
+  existingRange: string,
+  templateRange: string,
+): boolean {
+  const existingMajor = extractMajorVersion(existingRange);
+  const templateMajor = extractMajorVersion(templateRange);
+  if (existingMajor === null || templateMajor === null) return false;
+  return existingMajor !== templateMajor;
+}
+
 /**
  * Install npm packages in the project. Uses add/install depending on package manager.
  */
-async function installPackages(
+/**
+ * Install npm packages using the project's detected or specified package manager.
+ */
+export async function installPackages(
   cwd: string,
   packages: string[],
   packageManager?: string,
@@ -106,19 +181,7 @@ async function installPackages(
   const pm = detectPackageManager(cwd, packageManager);
   const deduped = [...new Set(packages)];
 
-  // npm: npm install pkg1 pkg2 | yarn: yarn add pkg1 pkg2 | pnpm: pnpm add pkg1 pkg2
-  let cmd: string;
-  let args: string[];
-  if (pm === "npm") {
-    cmd = "npm";
-    args = ["install", "--no-audit", "--no-fund", ...deduped];
-  } else if (pm === "yarn") {
-    cmd = "yarn";
-    args = ["add", "--non-interactive", ...deduped];
-  } else {
-    cmd = "pnpm";
-    args = ["add", ...deduped];
-  }
+  const [cmd, args] = getAddCommand(pm, deduped);
 
   const spinner = ora({
     text: `Installing ${deduped.length} package(s) with ${pc.cyan(pm)}...`,
@@ -132,7 +195,13 @@ async function installPackages(
     return true;
   } catch (err: any) {
     spinner.fail(pc.red(`Failed to install packages with ${pc.bold(pm)}`));
-    printError(err?.message || String(err));
+    if (err?.code === "ENOENT") {
+      printError(
+        `Package manager "${pm}" was not found on PATH. Install ${pm} or pass --package-manager with an available package manager.`,
+      );
+    } else {
+      printError(err?.message || String(err));
+    }
     return false;
   }
 }
@@ -214,6 +283,8 @@ interface FeatureCopyReport {
   missing: string[];
 }
 
+const TS_ONLY_LIBS = new Set(SUPPORT_FILES);
+
 /**
  * Add a single feature: copy its files and record npm deps. Does not install deps.
  */
@@ -232,6 +303,15 @@ async function addFeatureFiles(
   };
 
   for (const rel of feature.files) {
+    // The JavaScript hooks don't import these TypeScript-only libraries, so
+    // don't drop a stray .ts file into a JavaScript project.
+    if (
+      template.name.startsWith("js-") &&
+      TS_ONLY_LIBS.has(rel) &&
+      !(await findInTemplate(template.dir, rel))
+    ) {
+      continue;
+    }
     const {
       result,
       path: p,
@@ -256,7 +336,10 @@ export async function runAdd(
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const force = !!options.force;
   const skipInstall = !!options.skipInstall;
-  const packageManager = options.packageManager;
+  const packageManager =
+    options.packageManager !== undefined
+      ? validatePackageManager(options.packageManager)
+      : undefined;
   const dryRun = !!options.dryRun;
 
   const rawId = featureId.trim().toLowerCase();
@@ -323,11 +406,33 @@ export async function runAdd(
 
   if (!dryRun && !skipInstall && allNpmDeps.size > 0) {
     const pkgJson = await fs.readJson(pkgPath);
-    const existingDeps = {
+    const existingDeps: Record<string, string> = {
       ...(pkgJson.dependencies || {}),
       ...(pkgJson.devDependencies || {}),
     };
-    const toInstall = [...allNpmDeps].filter((pkg) => !existingDeps[pkg]);
+
+    const toInstall: string[] = [];
+    for (const pkg of allNpmDeps) {
+      const existingRange = existingDeps[pkg];
+      if (existingRange) {
+        const templateRange = await resolveDependencyRange(template, pkg);
+        if (
+          templateRange &&
+          rangesLikelyIncompatible(existingRange, templateRange)
+        ) {
+          console.log(
+            pc.yellow(
+              `Warning: "${pkg}" is already installed at "${existingRange}", which looks incompatible with the ${pc.bold(template.name)} template's "${templateRange}". The existing version was left as-is; review it manually.`,
+            ),
+          );
+        }
+        continue;
+      }
+
+      const templateRange = await resolveDependencyRange(template, pkg);
+      toInstall.push(templateRange ? `${pkg}@${templateRange}` : pkg);
+    }
+
     if (toInstall.length > 0) {
       const ok = await installPackages(cwd, toInstall, packageManager);
       if (!ok) {

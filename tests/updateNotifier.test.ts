@@ -28,6 +28,15 @@ describe("isNewerVersion (pure)", () => {
     expect(isNewerVersion("1.1", "1.1.1")).toBe(true);
     expect(isNewerVersion("1.1.0", "1.1")).toBe(false);
   });
+
+  it("detects the stable release after a prerelease", () => {
+    expect(isNewerVersion("1.2.0-beta.1", "1.2.0")).toBe(true);
+  });
+
+  it("does not notify for an unknown version", () => {
+    expect(isNewerVersion("unknown", "1.2.0")).toBe(false);
+    expect(isNewerVersion("1.2.0", "99.invalid")).toBe(false);
+  });
 });
 
 describe("maybeNotifyUpdate", () => {
@@ -68,16 +77,71 @@ describe("maybeNotifyUpdate", () => {
     expect(logSpy).not.toHaveBeenCalled();
   });
 
-  it("does nothing when NEXTELLAR_TELEMETRY_DISABLED is set", async () => {
-    process.env.NEXTELLAR_TELEMETRY_DISABLED = "1";
-    global.fetch = jest.fn() as any;
-    const { maybeNotifyUpdate } = await import("../src/lib/updateNotifier.js");
+  it.each(["1", "true", "yes", "on", "TRUE", "On"])(
+    "does nothing when NEXTELLAR_TELEMETRY_DISABLED=%s (truthy)",
+    async (value) => {
+      process.env.NEXTELLAR_TELEMETRY_DISABLED = value;
+      global.fetch = jest.fn() as any;
+      const { maybeNotifyUpdate } =
+        await import("../src/lib/updateNotifier.js");
 
-    await maybeNotifyUpdate({ currentVersion: "1.0.0" });
+      await maybeNotifyUpdate({ currentVersion: "1.0.0" });
 
-    expect(global.fetch).not.toHaveBeenCalled();
-    delete process.env.NEXTELLAR_TELEMETRY_DISABLED;
-  });
+      expect(global.fetch).not.toHaveBeenCalled();
+      delete process.env.NEXTELLAR_TELEMETRY_DISABLED;
+    },
+  );
+
+  it.each(["0", "false", "no", "off", ""])(
+    "still checks for updates when NEXTELLAR_TELEMETRY_DISABLED=%s (falsy)",
+    async (value) => {
+      process.env.NEXTELLAR_TELEMETRY_DISABLED = value;
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ version: "1.0.0" }),
+      }) as any;
+      const { maybeNotifyUpdate } =
+        await import("../src/lib/updateNotifier.js");
+
+      await maybeNotifyUpdate({ currentVersion: "1.0.0" });
+
+      expect(global.fetch).toHaveBeenCalled();
+      delete process.env.NEXTELLAR_TELEMETRY_DISABLED;
+    },
+  );
+
+  it.each(["1", "true", "yes", "on", "TRUE", "On"])(
+    "does nothing when NEXTELLAR_NO_UPDATE_NOTIFIER=%s (truthy)",
+    async (value) => {
+      process.env.NEXTELLAR_NO_UPDATE_NOTIFIER = value;
+      global.fetch = jest.fn() as any;
+      const { maybeNotifyUpdate } =
+        await import("../src/lib/updateNotifier.js");
+
+      await maybeNotifyUpdate({ currentVersion: "1.0.0" });
+
+      expect(global.fetch).not.toHaveBeenCalled();
+      delete process.env.NEXTELLAR_NO_UPDATE_NOTIFIER;
+    },
+  );
+
+  it.each(["0", "false", "no", "off", ""])(
+    "still checks for updates when NEXTELLAR_NO_UPDATE_NOTIFIER=%s (falsy)",
+    async (value) => {
+      process.env.NEXTELLAR_NO_UPDATE_NOTIFIER = value;
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ version: "1.0.0" }),
+      }) as any;
+      const { maybeNotifyUpdate } =
+        await import("../src/lib/updateNotifier.js");
+
+      await maybeNotifyUpdate({ currentVersion: "1.0.0" });
+
+      expect(global.fetch).toHaveBeenCalled();
+      delete process.env.NEXTELLAR_NO_UPDATE_NOTIFIER;
+    },
+  );
 
   it("fails silently when fetch rejects (offline)", async () => {
     global.fetch = jest

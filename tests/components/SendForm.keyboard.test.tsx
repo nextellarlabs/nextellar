@@ -116,7 +116,8 @@ function formControlSequence() {
     screen.getByLabelText("To"),
     screen.getByLabelText("Asset"),
     screen.getByLabelText(/Amount \(/),
-    screen.getByLabelText("Memo (optional)"),
+    screen.getByLabelText("Memo type"),
+    document.getElementById("send-form-memo-value") as HTMLElement,
     screen.getByLabelText("Fee Sponsor (optional fee-bump)"),
     screen.getByRole("button", { name: /send/i }),
   ];
@@ -215,7 +216,7 @@ describe("SendForm keyboard-navigation audit (#1138)", () => {
     // Enter inside Memo.
     await user.type(screen.getByLabelText("To"), VALID_ADDRESS);
     await user.type(screen.getByLabelText("Amount (XLM)"), "25");
-    await user.type(screen.getByLabelText("Memo (optional)"), "rent{Enter}");
+    await user.type(document.getElementById("send-form-memo-value") as HTMLElement, "rent{Enter}");
 
     await waitFor(() => {
       expect(mockSendPayment).toHaveBeenCalledWith(
@@ -236,7 +237,7 @@ describe("SendForm keyboard-navigation audit (#1138)", () => {
 
     await user.type(screen.getByLabelText("To"), "not-a-stellar-address");
     await user.type(screen.getByLabelText("Amount (XLM)"), "10");
-    await user.type(screen.getByLabelText("Memo (optional)"), "{Enter}");
+    await user.type(document.getElementById("send-form-memo-value") as HTMLElement, "{Enter}");
 
     expect(mockSendPayment).not.toHaveBeenCalled();
     expect(screen.getByText(/valid stellar public key/i)).toBeInTheDocument();
