@@ -3,12 +3,14 @@
  * Generate shell completion scripts for bash, zsh, and fish.
  * 
  * Usage:
- *   npx tsx bin/generate-completions.ts [shell]
+ *   npm run build && node dist/bin/generate-completions.js [shell]
  * 
  * If no shell is specified, generates all completion scripts.
  */
 
 import fs from "fs-extra";
+import { TEMPLATE_NAMES } from "../src/lib/templates.js";
+import { listFeatures } from "../src/lib/features.js";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -21,38 +23,24 @@ const COMMANDS = [
   "templates",
   "init",
   "add",
+  "add-contract",
   "telemetry",
   "upgrade",
   "deploy",
   "clean",
+  "contracts",
+  "config",
 ];
 
-const TEMPLATES = [
-  "default",
-  "minimal",
-  "defi",
-  "marketplace",
-  "nft",
-  "dao",
-  "payments",
-];
+// Derived from the CLI so completions never advertise a template that does not exist.
+const TEMPLATES = [...TEMPLATE_NAMES];
 
-const FEATURES = [
-  "useWallet",
-  "useStellarAccount",
-  "useStellarBalance",
-  "useStellarPayment",
-  "useSorobanContract",
-  "useAnchorAuth",
-  "WalletButton",
-  "AccountInfo",
-  "PaymentForm",
-  "TokenBalance",
-];
+// Derived from `nextellar add --list` so completions track the real feature ids.
+const FEATURES = listFeatures().map((feature) => feature.id);
 
 const PACKAGE_MANAGERS = ["npm", "yarn", "pnpm", "bun"];
 
-const WALLETS = ["freighter", "xbull", "albedo", "lobstr"];
+const WALLETS = ["freighter", "xbull", "albedo", "lobstr", "hana"];
 
 /**
  * Generate bash completion script
@@ -517,7 +505,13 @@ async function main() {
   const args = process.argv.slice(2);
   const shell = args[0]?.toLowerCase();
 
-  const completionsDir = path.join(__dirname, "..", "completions");
+  // Works from both bin/ (source) and dist/bin/ (compiled): walk up to the
+  // package root so completions always land in <root>/completions.
+  let root = __dirname;
+  while (!fs.existsSync(path.join(root, "package.json")) && path.dirname(root) !== root) {
+    root = path.dirname(root);
+  }
+  const completionsDir = path.join(root, "completions");
   await fs.ensureDir(completionsDir);
 
   const generators: Record<string, { fn: () => string; filename: string }> = {

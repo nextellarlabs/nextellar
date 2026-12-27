@@ -20,16 +20,16 @@ _nextellar() {
   )
 
   local -a templates
-  templates=('default' 'minimal' 'defi' 'marketplace' 'nft' 'dao' 'payments')
+  templates=('default' 'minimal' 'defi' 'full')
 
   local -a features
-  features=('useWallet' 'useStellarAccount' 'useStellarBalance' 'useStellarPayment' 'useSorobanContract' 'useAnchorAuth' 'WalletButton' 'AccountInfo' 'PaymentForm' 'TokenBalance')
+  features=('wallet' 'balances' 'account-details' 'payments' 'history' 'trustlines' 'defi' 'contracts' 'contract-event-history' 'multisig' 'ledger-wallet' 'walletconnect' 'network-switcher' 'balance-display' 'send-form' 'receive-form' 'transaction-list' 'network-mismatch-banner' 'sep24-interactive' 'sep10-auth' 'contract-call' 'components')
 
   local -a package_managers
   package_managers=('npm' 'yarn' 'pnpm' 'bun')
 
   local -a wallets
-  wallets=('freighter' 'xbull' 'albedo' 'lobstr')
+  wallets=('freighter' 'xbull' 'albedo' 'lobstr' 'hana')
 
   _arguments -C \
     '1: :->command' \

@@ -19,8 +19,8 @@ Nextellar provides shell completion scripts for bash, zsh, fish, and PowerShell 
 Shell completions provide intelligent tab completion for:
 
 - **Commands**: `doctor`, `status`, `templates`, `init`, `add`, `telemetry`, `upgrade`, `deploy`, `clean`
-- **Templates**: `default`, `minimal`, `defi`, `marketplace`, `nft`, `dao`, `payments`
-- **Features** (for `add` command): `useWallet`, `useStellarAccount`, `useStellarPayment`, `WalletButton`, etc.
+- **Templates**: `default`, `minimal`, `defi`, `full`
+- **Features** (for `add` command): the feature ids listed by `nextellar add --list`
 - **Package managers**: `npm`, `yarn`, `pnpm`, `bun`
 - **Wallet adapters**: `freighter`, `xbull`, `albedo`, `lobstr`
 - **All command-line options and flags**
@@ -176,7 +176,7 @@ When creating a new project:
 
 ```bash
 nextellar my-app --template <TAB>
-# Completes: default minimal defi marketplace nft dao payments
+# Completes: default minimal defi full
 
 nextellar my-app --package-manager <TAB>
 # Completes: npm yarn pnpm bun
@@ -196,7 +196,7 @@ nextellar <TAB>
 
 ```bash
 nextellar add <TAB>
-# Completes: useWallet useStellarAccount useStellarBalance useStellarPayment
+# Completes: the feature ids from `nextellar add --list`
 #            useSorobanContract useAnchorAuth WalletButton AccountInfo
 #            PaymentForm TokenBalance
 
@@ -209,7 +209,7 @@ nextellar add --<TAB>
 
 ```bash
 nextellar templates <TAB>
-# Completes: default minimal defi marketplace nft dao payments
+# Completes: default minimal defi full
 
 nextellar templates --<TAB>
 # Completes: --json

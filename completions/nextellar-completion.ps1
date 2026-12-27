@@ -17,10 +17,10 @@ Register-ArgumentCompleter -Native -CommandName nextellar -ScriptBlock {
         'clean'
     )
 
-    $templates = @('default', 'minimal', 'defi', 'marketplace', 'nft', 'dao', 'payments')
-    $features = @('useWallet', 'useStellarAccount', 'useStellarBalance', 'useStellarPayment', 'useSorobanContract', 'useAnchorAuth', 'WalletButton', 'AccountInfo', 'PaymentForm', 'TokenBalance')
+    $templates = @('default', 'minimal', 'defi', 'full')
+    $features = @('wallet', 'balances', 'account-details', 'payments', 'history', 'trustlines', 'defi', 'contracts', 'contract-event-history', 'multisig', 'ledger-wallet', 'walletconnect', 'network-switcher', 'balance-display', 'send-form', 'receive-form', 'transaction-list', 'network-mismatch-banner', 'sep24-interactive', 'sep10-auth', 'contract-call', 'components')
     $packageManagers = @('npm', 'yarn', 'pnpm', 'bun')
-    $wallets = @('freighter', 'xbull', 'albedo', 'lobstr')
+    $wallets = @('freighter', 'xbull', 'albedo', 'lobstr', 'hana')
 
     $ast = $commandAst.ToString()
     $tokens = $ast -split '\s+'

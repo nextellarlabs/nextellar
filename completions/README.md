@@ -49,8 +49,8 @@ For detailed installation instructions, troubleshooting, and more, see:
 
 Tab completion for:
 - All commands and subcommands
-- Templates (default, minimal, defi, marketplace, nft, dao, payments)
-- Features for `add` command (useWallet, useStellarAccount, etc.)
+- Templates (default, minimal, defi, full)
+- Features for `add` command (ids from `nextellar add --list`)
 - Package managers (npm, yarn, pnpm, bun)
 - Wallet adapters (freighter, xbull, albedo, lobstr)
 - All command-line options and flags

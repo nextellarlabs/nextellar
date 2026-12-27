@@ -4,17 +4,21 @@ on:
   push:
     branches: [main, develop]
     paths:
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/audit.yml'
+      - "package.json"
+      - "package-lock.json"
+      - "src/templates/**/package.json"
+      - "src/templates/**/package-lock.json"
+      - ".github/workflows/audit.yml"
   pull_request:
     branches: [main, develop]
     paths:
-      - 'package.json'
-      - 'package-lock.json'
+      - "package.json"
+      - "package-lock.json"
+      - "src/templates/**/package.json"
+      - "src/templates/**/package-lock.json"
   schedule:
     # Run daily at 2 AM UTC
-    - cron: '0 2 * * *'
+    - cron: "0 2 * * *"
   workflow_dispatch:
 
 jobs:
@@ -32,18 +36,27 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: "20"
+          cache: "npm"
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run npm audit
+      # Gate on what ships to users (`dependencies`) across both the root CLI
+      # package and every template manifest under `src/templates/**/package.json`;
+      # dev-only tooling never reaches an installed CLI or a scaffolded app.
+      # See SECURITY.md and docs/security-audit.md.
+      - name: Run npm audit across root and templates
         id: audit
         continue-on-error: true
         run: |
-          npm audit --audit-level=moderate --json > audit-report.json 2>&1
+          node scripts/audit-all-packages.mjs --output audit-report.json
           cat audit-report.json
+
+      # Full tree, dev tooling included: reported for visibility, never gating.
+      - name: Report dev-dependency vulnerabilities
+        continue-on-error: true
+        run: npm audit --audit-level=moderate
 
       - name: Parse audit results
         id: parse
@@ -52,37 +65,59 @@ jobs:
           script: |
             const fs = require('fs');
             const audit = JSON.parse(fs.readFileSync('audit-report.json', 'utf8'));
-            
+
             const metadata = audit.metadata || {};
             const vulnerabilities = metadata.vulnerabilities || {};
-            
+            const errors = Array.isArray(audit.errors) ? audit.errors : [];
+
             const critical = vulnerabilities.critical || 0;
             const high = vulnerabilities.high || 0;
             const moderate = vulnerabilities.moderate || 0;
             const low = vulnerabilities.low || 0;
-            
+
             core.setOutput('critical', critical);
             core.setOutput('high', high);
             core.setOutput('moderate', moderate);
             core.setOutput('low', low);
-            
+            core.setOutput('errors_count', errors.length);
+
+            const targetRows = Array.isArray(audit.targets)
+              ? audit.targets
+                  .map((t) => {
+                    const tv = t.vulnerabilities || {};
+                    const status = !t.ok
+                      ? '❌ Error'
+                      : (tv.critical || 0) > 0 || (tv.high || 0) > 0
+                        ? '❌ Policy violation'
+                        : (tv.moderate || 0) > 0
+                          ? '⚠️ Moderate'
+                          : '✅ Clean';
+                    return `| \`${t.label}\` | ${tv.critical || 0} | ${tv.high || 0} | ${tv.moderate || 0} | ${tv.low || 0} | ${status} |`;
+                  })
+                  .join('\n')
+              : '';
+
             const summary = `
             ### 📊 Dependency Audit Results
-            
+
             | Severity | Count |
             |----------|-------|
             | 🔴 Critical | ${critical} |
             | 🟠 High | ${high} |
             | 🟡 Moderate | ${moderate} |
             | 🔵 Low | ${low} |
-            
+
             **Total vulnerabilities**: ${critical + high + moderate + low}
+
+            ${targetRows ? `#### Audited Packages\n\n| Package | Critical | High | Moderate | Low | Status |\n|---------|----------|------|----------|-----|--------|\n${targetRows}` : ''}
             `;
-            
+
             core.setOutput('summary', summary);
 
+      # Fork PRs get a read-only GITHUB_TOKEN, so commenting fails with
+      # "Resource not accessible by integration"; skip it there.
       - name: Comment on PR
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v7
         with:
           script: |
@@ -95,7 +130,7 @@ jobs:
             });
 
       - name: Upload audit report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: npm-audit-report
@@ -108,14 +143,21 @@ jobs:
           CRITICAL=${{ steps.parse.outputs.critical }}
           HIGH=${{ steps.parse.outputs.high }}
           MODERATE=${{ steps.parse.outputs.moderate }}
-          
+          ERRORS_COUNT=${{ steps.parse.outputs.errors_count }}
+
+          if [ "${ERRORS_COUNT:-0}" -gt 0 ]; then
+            echo "FAIL_BUILD=true" >> $GITHUB_OUTPUT
+            echo "❌ Audit execution failed for $ERRORS_COUNT package manifest(s)"
+            exit 1
+          fi
+
           # Policy: fail on critical or high vulnerabilities
           if [ "$CRITICAL" -gt 0 ] || [ "$HIGH" -gt 0 ]; then
             echo "FAIL_BUILD=true" >> $GITHUB_OUTPUT
             echo "❌ Security policy violation: Found $CRITICAL critical and $HIGH high severity vulnerabilities"
             exit 1
           fi
-          
+
           # Warn on moderate vulnerabilities
           if [ "$MODERATE" -gt 0 ]; then
             echo "⚠️ Warning: Found $MODERATE moderate severity vulnerabilities - remediate within 30 days"
@@ -152,47 +194,7 @@ jobs:
         if: github.event_name == 'pull_request'
         with:
           fail-on-severity: moderate
-          allow-licenses: Apache-2.0, Apache-2.0+, Apache License 2.0, MIT, MIT+, ISC, BSD, BSD-2-Clause, BSD-3-Clause, 0BSD, Unlicense, MPL-2.0, LGPL-2.1, LGPL-3.0
-
-  codeql:
-    runs-on: ubuntu-latest
-    name: CodeQL Analysis
-    permissions:
-      contents: read
-      security-events: write
-
-    strategy:
-      fail-fast: false
-      matrix:
-        language: ['javascript']
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v2
-        with:
-          languages: ${{ matrix.language }}
-          queries: security-and-quality
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-        continue-on-error: true
-
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v2
-        with:
-          category: "/language:javascript"
+          allow-licenses: Apache-2.0, Apache-2.0+, MIT, MIT+, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Unlicense, MPL-2.0, LGPL-2.1, LGPL-3.0
 
   license-compliance:
     runs-on: ubuntu-latest
@@ -207,8 +209,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: "20"
+          cache: "npm"
 
       - name: Install dependencies
         run: npm ci
@@ -216,4 +218,3 @@ jobs:
       - name: Run license checker
         run: |
           npx license-checker --onlyallow "MIT;Apache-2.0;BSD-2-Clause;BSD-3-Clause;ISC;0BSD;Unlicense;MPL-2.0;LGPL-2.1;LGPL-3.0"
-

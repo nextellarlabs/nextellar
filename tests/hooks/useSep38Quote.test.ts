@@ -217,7 +217,7 @@ describe("useSep38Quote (#1053)", () => {
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("reports isExpired for a firm quote whose expiresAt has passed", async () => {
+  it("rejects a firm quote that has already expired", async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       jsonResponse({
         id: "quote-1",
@@ -233,17 +233,19 @@ describe("useSep38Quote (#1053)", () => {
     const { result } = renderHook(() => useSep38Quote());
 
     await act(async () => {
-      await result.current.getFirmQuote({
-        quoteServer: "https://quotes.example.org",
-        sellAsset: "iso4217:USD",
-        buyAsset: "stellar:XLM:GISSUER",
-        sellAmount: "100",
-        context: "sep6",
-        authToken: "jwt-token",
-      });
+      await expect(
+        result.current.getFirmQuote({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          context: "sep6",
+          authToken: "jwt-token",
+        }),
+      ).rejects.toThrow(/already expired/);
     });
 
-    expect(result.current.isExpired).toBe(true);
+    expect(result.current.quote).toBeFalsy();
   });
 
   it("reports isExpired false for an indicative price (no expiry)", async () => {

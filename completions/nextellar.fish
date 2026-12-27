@@ -18,10 +18,10 @@ complete -c nextellar -n "__fish_use_subcommand" -a "clean" -d "Remove build art
 # Global options (when creating new project)
 complete -c nextellar -n "__fish_use_subcommand" -s t -l typescript -d "Generate TypeScript project"
 complete -c nextellar -n "__fish_use_subcommand" -s j -l javascript -d "Generate JavaScript project"
-complete -c nextellar -n "__fish_use_subcommand" -l template -d "Project template" -xa "default minimal defi marketplace nft dao payments"
+complete -c nextellar -n "__fish_use_subcommand" -l template -d "Project template" -xa "default minimal defi full"
 complete -c nextellar -n "__fish_use_subcommand" -l horizon-url -d "Custom Horizon endpoint"
 complete -c nextellar -n "__fish_use_subcommand" -l soroban-url -d "Custom Soroban RPC endpoint"
-complete -c nextellar -n "__fish_use_subcommand" -s w -l wallets -d "Wallet adapters" -xa "freighter xbull albedo lobstr"
+complete -c nextellar -n "__fish_use_subcommand" -s w -l wallets -d "Wallet adapters" -xa "freighter xbull albedo lobstr hana"
 complete -c nextellar -n "__fish_use_subcommand" -s d -l defaults -d "Skip prompts, use defaults"
 complete -c nextellar -n "__fish_use_subcommand" -s y -l yes -d "Alias for --defaults"
 complete -c nextellar -n "__fish_use_subcommand" -l skip-install -d "Skip dependency installation"
@@ -48,7 +48,7 @@ complete -c nextellar -n "__fish_seen_subcommand_from status" -l json -d "Output
 
 # templates command
 complete -c nextellar -n "__fish_seen_subcommand_from templates" -l json -d "Output as JSON"
-complete -c nextellar -n "__fish_seen_subcommand_from templates" -a "default minimal defi marketplace nft dao payments"
+complete -c nextellar -n "__fish_seen_subcommand_from templates" -a "default minimal defi full"
 
 # init command
 complete -c nextellar -n "__fish_seen_subcommand_from init" -s d -l defaults -d "Skip prompts, keep defaults"
@@ -61,7 +61,7 @@ complete -c nextellar -n "__fish_seen_subcommand_from add" -l package-manager -d
 complete -c nextellar -n "__fish_seen_subcommand_from add" -l dry-run -d "Simulate without writing"
 complete -c nextellar -n "__fish_seen_subcommand_from add" -l verbose -d "Additional diagnostic output"
 complete -c nextellar -n "__fish_seen_subcommand_from add" -l debug -d "Alias for --verbose"
-complete -c nextellar -n "__fish_seen_subcommand_from add" -a "useWallet useStellarAccount useStellarBalance useStellarPayment useSorobanContract useAnchorAuth WalletButton AccountInfo PaymentForm TokenBalance"
+complete -c nextellar -n "__fish_seen_subcommand_from add" -a "wallet balances account-details payments history trustlines defi contracts contract-event-history multisig ledger-wallet walletconnect network-switcher balance-display send-form receive-form transaction-list network-mismatch-banner sep24-interactive sep10-auth contract-call components"
 
 # telemetry command
 complete -c nextellar -n "__fish_seen_subcommand_from telemetry" -a "status" -d "Show telemetry status"

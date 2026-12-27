@@ -15,6 +15,7 @@ export type OperationItem = Horizon.ServerApi.OperationRecord;
 export interface UseTransactionHistoryOptions {
   horizonUrl?: string;
   pageSize?: number;
+  maxItems?: number;
   type?: 'payments' | 'operations';
 }
 
@@ -100,6 +101,7 @@ export function useTransactionHistory(
   const { 
     horizonUrl = providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL, 
     pageSize = DEFAULT_PAGE_SIZE,
+    maxItems = MAX_ITEMS_IN_MEMORY,
     type = DEFAULT_TYPE
   } = options;
   
@@ -313,9 +315,9 @@ export function useTransactionHistory(
         const newItems = [...prevItems, ...newRecords];
 
         // Memory management: limit total items in memory
-        if (newItems.length > MAX_ITEMS_IN_MEMORY) {
-          const trimmedItems = newItems.slice(-MAX_ITEMS_IN_MEMORY);
-          console.warn(`Transaction history trimmed to ${MAX_ITEMS_IN_MEMORY} items to prevent excessive memory usage`);
+        if (newItems.length > maxItems) {
+          const trimmedItems = newItems.slice(0, maxItems);
+          console.warn(`Transaction history trimmed to ${maxItems} items to prevent excessive memory usage`);
           return trimmedItems;
         }
 
