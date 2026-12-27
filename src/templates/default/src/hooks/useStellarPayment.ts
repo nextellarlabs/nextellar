@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useEffect } from 'react';
+import { useCallback, useRef, useEffect, useState } from 'react';
 import { 
   Horizon, 
   Keypair, 
@@ -9,11 +9,21 @@ import {
   Networks, 
   Asset,
   Memo,
-  BASE_FEE,
-  Transaction
+  Transaction,
+  StrKey,
+  MuxedAccount
 } from '@stellar/stellar-sdk';
 import { useWalletConfig } from '../contexts';
-import { decodeResultCodes } from '../lib/stellarResultCodes';
+import { classifyHorizonError, toThrowableHorizonError } from '../lib/horizon-errors';
+import {
+  resolveBaseFee,
+  type FeePercentile,
+} from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmissionStatus,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 /**
  * Payment parameters for building transactions
@@ -24,6 +34,13 @@ export type PaymentParams = {
   amount: string;
   asset?: 'XLM' | { code: string; issuer: string };
   memo?: string;
+  sponsor?: string;
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
+  fee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops when using Horizon `fee_stats` (default `100_000`). */
+  maxFeeStroops?: number | string;
 };
 
 /**
@@ -100,18 +117,32 @@ const DEFAULT_NETWORK = 'TESTNET';
  * ```
  */
 export function useStellarPayment(
-  opts?: { horizonUrl?: string; network?: 'TESTNET' | 'PUBLIC' }
+  opts?: {
+    horizonUrl?: string;
+    network?: 'TESTNET' | 'PUBLIC';
+    feePercentile?: FeePercentile;
+    maxFeeStroops?: number | string;
+    timeoutRecovery?: SubmitWithTimeoutOptions;
+  }
 ): {
   buildPaymentXDR: (params: PaymentParams) => Promise<string>;
-  submitSignedXDR: (signedXdrBase64: string) => Promise<PaymentResult>;
-  signAndSubmitWithSecret: (params: PaymentParams & { secret: string }) => Promise<PaymentResult>;
+  buildFeeBumpPaymentXDR: (params: PaymentParams & { sponsor: string; maxFee?: number | string }) => Promise<string>;
+  submitSignedXDR: (signedXdrBase64: string, submitOpts?: SubmitWithTimeoutOptions) => Promise<PaymentResult>;
+  signAndSubmitWithSecret: (params: PaymentParams & { secret: string }, submitOpts?: SubmitWithTimeoutOptions) => Promise<PaymentResult>;
+  submissionStatus: SubmissionStatus;
+  isPendingTimeoutCheck: boolean;
 } {
   // Auto-consume provider config as fallback
   const providerConfig = useWalletConfig();
   const { 
     horizonUrl = providerConfig?.horizonUrl ?? DEFAULT_HORIZON_URL, 
-    network = DEFAULT_NETWORK 
+    network = DEFAULT_NETWORK,
+    feePercentile: defaultFeePercentile,
+    maxFeeStroops: defaultMaxFeeStroops,
+    timeoutRecovery: defaultTimeoutRecovery,
   } = opts || {};
+
+  const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>('idle');
   
   // Refs for persistent instances
   const serverRef = useRef<Horizon.Server | null>(null);
@@ -138,10 +169,21 @@ export function useStellarPayment(
   }, [network]);
 
   /**
-   * Validate Stellar address format
+   * Validate Stellar address format (supports G... ed25519 public keys and M... SEP-23 muxed accounts)
    */
   const isValidAddress = useCallback((address: string): boolean => {
-    return address.length === 56 && address.startsWith('G');
+    if (!address || typeof address !== 'string') return false;
+    if (address.length === 56 && address.startsWith('G')) {
+      return typeof StrKey?.isValidEd25519PublicKey === 'function'
+        ? StrKey.isValidEd25519PublicKey(address)
+        : true;
+    }
+    if (address.length === 69 && address.startsWith('M')) {
+      return typeof StrKey?.isValidMed25519PublicKey === 'function'
+        ? StrKey.isValidMed25519PublicKey(address)
+        : false;
+    }
+    return false;
   }, []);
 
   /**
@@ -155,8 +197,10 @@ export function useStellarPayment(
    * Validate amount format
    */
   const isValidAmount = useCallback((amount: string): boolean => {
-    const parsed = parseFloat(amount);
-    return !isNaN(parsed) && parsed > 0 && parsed <= 922337203685.4775807;
+    if (!/^\d+(?:\.\d{1,7})?$/.test(amount)) return false;
+    const [whole, fraction = ''] = amount.split('.');
+    const stroops = BigInt(whole) * BigInt(10_000_000) + BigInt(fraction.padEnd(7, '0'));
+    return stroops > BigInt(0) && stroops <= BigInt('9223372036854775807');
   }, []);
 
   const isValidAssetCode = useCallback((code: string): boolean => {
@@ -180,7 +224,18 @@ export function useStellarPayment(
     if (!isValidAmount(params.amount)) {
       throw new Error('Invalid amount: must be positive number within Stellar limits');
     }
-    if (params.from === params.to) {
+    const recipientBase =
+      params.to.startsWith('M') && typeof MuxedAccount?.fromAddress === 'function'
+        ? (() => {
+            try {
+              return MuxedAccount.fromAddress(params.to, '0').baseAccount().accountId();
+            } catch {
+              return params.to;
+            }
+          })()
+        : params.to;
+
+    if (params.from === params.to || params.from === recipientBase) {
       throw new Error('Sender and recipient cannot be the same address');
     }
     if (params.asset && params.asset !== 'XLM') {
@@ -216,9 +271,16 @@ export function useStellarPayment(
         ? Asset.native() 
         : new Asset(params.asset.code, params.asset.issuer);
 
+      // Resolve surge-aware base fee from Horizon fee_stats (or explicit override)
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: params.fee,
+        percentile: params.feePercentile ?? defaultFeePercentile,
+        maxFeeStroops: params.maxFeeStroops ?? defaultMaxFeeStroops,
+      });
+
       // Build transaction
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: getNetworkPassphrase(),
       });
 
@@ -245,22 +307,11 @@ export function useStellarPayment(
       // Return unsigned XDR
       return transaction.toXDR();
     } catch (err: unknown) {
-      const errorObj = err as { response?: { status?: number }; message?: string };
-      // Handle specific Horizon errors
-      if (errorObj?.response?.status === 404) {
-        throw new Error(`Account ${params.from} not found. Account may need funding.`);
-      }
-      if (errorObj?.response?.status && errorObj.response.status >= 500) {
-        throw new Error(`Horizon server error: ${errorObj.message || 'Network unavailable'}`);
-      }
-      if (errorObj?.response?.status && errorObj.response.status >= 400) {
-        throw new Error(`Invalid request: ${errorObj.message || 'Bad request to Horizon'}`);
-      }
-      
-      // Re-throw validation and other errors
-      throw err instanceof Error ? err : new Error('Failed to build payment transaction');
+      const horizonError = classifyHorizonError(err, { context: 'build', accountId: params.from });
+      // Re-throw validation and other errors unchanged
+      throw toThrowableHorizonError(err, horizonError, 'Failed to build payment transaction');
     }
-  }, [serverRef, validatePaymentParams, getNetworkPassphrase]);
+  }, [serverRef, validatePaymentParams, getNetworkPassphrase, defaultFeePercentile, defaultMaxFeeStroops]);
 
   /**
    * Submit a signed transaction XDR to the network
@@ -268,7 +319,10 @@ export function useStellarPayment(
    * @param signedXdrBase64 - Base64-encoded signed transaction XDR
    * @returns Promise resolving to PaymentResult
    */
-  const submitSignedXDR = useCallback(async (signedXdrBase64: string): Promise<PaymentResult> => {
+  const submitSignedXDR = useCallback(async (
+    signedXdrBase64: string,
+    submitOpts?: SubmitWithTimeoutOptions
+  ): Promise<PaymentResult> => {
     if (!serverRef.current) {
       throw new Error('Horizon server not initialized');
     }
@@ -286,9 +340,23 @@ export function useStellarPayment(
     try {
       // Parse the signed transaction
       const transaction = new Transaction(signedXdrBase64, getNetworkPassphrase());
-      
-      // Submit to network
-      const result = await serverRef.current.submitTransaction(transaction);
+
+      const mergedTimeoutOpts: SubmitWithTimeoutOptions = {
+        ...defaultTimeoutRecovery,
+        ...submitOpts,
+        onStatusChange: (nextStatus, info) => {
+          setSubmissionStatus(nextStatus);
+          defaultTimeoutRecovery?.onStatusChange?.(nextStatus, info);
+          submitOpts?.onStatusChange?.(nextStatus, info);
+        },
+      };
+
+      // Submit to network with Horizon 504 hash-check recovery (#1401)
+      const result = await submitTransactionWithTimeoutRecovery(
+        serverRef.current,
+        transaction,
+        mergedTimeoutOpts
+      );
       
       return {
         success: true,
@@ -296,32 +364,21 @@ export function useStellarPayment(
         raw: result
       };
     } catch (err: unknown) {
-      const errorObj = err as { response?: { status?: number; data?: { extras?: { result_codes?: { transaction?: string; operations?: string[] } } } }; message?: string };
       console.error('Transaction submission failed:', err);
-      
-      // Handle specific submission errors
-      let errorMessage = 'Transaction failed';
-      let resultCodes: PaymentResult['resultCodes'];
-      if (errorObj?.response?.data?.extras?.result_codes) {
-        const codes = errorObj.response.data.extras.result_codes;
-        resultCodes = codes;
-        errorMessage = decodeResultCodes(codes).reason;
-      } else if (errorObj?.response?.status === 400) {
-        errorMessage = 'Invalid transaction format or content';
-      } else if (errorObj?.response?.status && errorObj.response.status >= 500) {
-        errorMessage = 'Horizon server error during submission';
-      } else if (errorObj?.message) {
-        errorMessage = errorObj.message;
-      }
+
+      const horizonError = classifyHorizonError(err, {
+        context: 'submit',
+        fallbackMessage: 'Transaction failed'
+      });
 
       return {
         success: false,
-        error: errorMessage,
-        raw: errorObj?.response?.data,
-        resultCodes
+        error: horizonError.userMessage,
+        raw: horizonError.raw,
+        resultCodes: horizonError.resultCodes
       };
     }
-  }, [serverRef, getNetworkPassphrase]);
+  }, [serverRef, getNetworkPassphrase, defaultTimeoutRecovery]);
 
   /**
    * **DEVELOPMENT-ONLY**: Sign and submit a payment transaction using a secret key
@@ -346,7 +403,8 @@ export function useStellarPayment(
    * ```
    */
   const signAndSubmitWithSecret = useCallback(async (
-    params: PaymentParams & { secret: string }
+    params: PaymentParams & { secret: string },
+    submitOpts?: SubmitWithTimeoutOptions
   ): Promise<PaymentResult> => {
     // Validate secret key
     if (!params.secret || !isValidSecret(params.secret)) {
@@ -374,7 +432,7 @@ export function useStellarPayment(
       transaction.sign(keypair);
       
       // Submit signed transaction
-      const result = await submitSignedXDR(transaction.toXDR());
+      const result = await submitSignedXDR(transaction.toXDR(), submitOpts);
       
       return result;
     } catch (err: unknown) {
@@ -386,9 +444,43 @@ export function useStellarPayment(
     }
   }, [buildPaymentXDR, submitSignedXDR, getNetworkPassphrase, isValidSecret]);
 
+  /**
+   * Build a Fee-Bump Transaction wrapping an inner payment transaction
+   */
+  const buildFeeBumpPaymentXDR = useCallback(async (
+    params: PaymentParams & { sponsor: string; maxFee?: number | string }
+  ): Promise<string> => {
+    if (!serverRef.current) {
+      throw new Error('Horizon server not initialized');
+    }
+    if (!isValidAddress(params.sponsor)) {
+      throw new Error('Invalid sponsor public key format');
+    }
+
+    const innerTxXdr = await buildPaymentXDR(params);
+    const innerTx = new Transaction(innerTxXdr, getNetworkPassphrase());
+    const resolvedMaxFee = await resolveBaseFee(serverRef.current, {
+      fee: params.maxFee,
+      percentile: params.feePercentile ?? defaultFeePercentile,
+      maxFeeStroops: params.maxFeeStroops ?? defaultMaxFeeStroops,
+    });
+
+    const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
+      params.sponsor,
+      resolvedMaxFee,
+      innerTx,
+      getNetworkPassphrase()
+    );
+
+    return feeBumpTx.toXDR();
+  }, [serverRef, isValidAddress, buildPaymentXDR, getNetworkPassphrase, defaultFeePercentile, defaultMaxFeeStroops]);
+
   return {
     buildPaymentXDR,
+    buildFeeBumpPaymentXDR,
     submitSignedXDR,
     signAndSubmitWithSecret,
+    submissionStatus,
+    isPendingTimeoutCheck: submissionStatus === 'pending_timeout_check',
   };
 }

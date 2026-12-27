@@ -76,14 +76,57 @@ producing artifacts.
 
 ```bash
 npx nextellar deploy --size-threshold 104857600   # 100 MB
+npx nextellar deploy --size-threshold 50MB
+npx nextellar deploy --size-threshold 50MB --fail-on-size
 ```
 
 - Default threshold: **50 MB** (`52428800` bytes).
+- `--size-threshold` accepts a positive integer byte count or a suffix
+  (`50MB`, `1GB`). Zero, negative, and non-integer values are rejected.
 - If the resulting bundle is larger than the threshold, `deploy` prints a
   warning and suggests optimizing the build or raising the threshold. The
   bundle is still written.
-- The threshold is purely advisory in this release; it does not fail the
-  command.
+- Pass `--fail-on-size` to make `deploy` exit non-zero when the bundle
+  exceeds the threshold. Use this in CI to gate on bundle size.
+
+## Upload progress
+
+Packing a large bundle (e.g. a project with compiled Soroban `.wasm` contract
+output under `contracts/`) can otherwise sit silently for a while. The CLI now
+reports live progress while the archive is written:
+
+```
+⠋ Packing deployment bundle... 42% (128/305 files, 18.4 MB/43.9 MB)
+```
+
+The percentage is based on cumulative bytes packed, pre-scanned once up front
+so the total is known before packing starts. This only runs in the CLI's
+interactive output — it's not shown in `--dry-run` mode, since no bundle is
+created.
+
+Programmatically, `runDeploy` accepts an `onProgress` callback for the same
+data if you're calling it directly rather than through the CLI:
+
+```typescript
+import { runDeploy, type BundleProgress } from "nextellar/lib/deploy";
+
+await runDeploy({
+  cwd: process.cwd(),
+  onProgress: (progress: BundleProgress) => {
+    console.log(`${progress.filesPacked}/${progress.totalFiles} files`);
+  },
+});
+```
+
+`BundleProgress` fields:
+
+| Field         | Meaning                                                        |
+| ------------- | --------------------------------------------------------------- |
+| `filesPacked` | Number of files packed into the bundle so far.                |
+| `totalFiles`  | Total number of files that will be packed (known up front).   |
+| `bytesPacked` | Cumulative uncompressed bytes packed so far.                   |
+| `totalBytes`  | Total uncompressed bytes that will be packed (known up front). |
+| `lastEntry`   | Path of the entry that was just packed, relative to the project root. |
 
 ## The state file
 
@@ -100,7 +143,9 @@ It records metadata about the most recent bundle:
   "bundlePath": "/path/to/project/.nextellar/deploy/my-app-2026-08-29T12-30-00-000Z.tar.gz",
   "bundleSizeBytes": 18432000,
   "hasContracts": false,
-  "createdAt": "2026-08-29T12:30:00.000Z"
+  "createdAt": "2026-08-29T12:30:00.000Z",
+  "sha256": "…",
+  "fileCount": 128
 }
 ```
 
@@ -110,6 +155,8 @@ It records metadata about the most recent bundle:
 | `bundleSizeBytes` | Size of the bundle in bytes (used by the size report).        |
 | `hasContracts`    | `true` when a top-level `contracts/` directory was detected.  |
 | `createdAt`       | ISO-8601 timestamp of when the bundle was written.            |
+| `sha256`          | SHA-256 checksum of the tarball contents.                     |
+| `fileCount`       | Number of files packed into the bundle.                       |
 
 This file is the source of truth for "what was last bundled" and is handy for
 tooling, CI artifacts, or a subsequent upload step.
@@ -121,9 +168,9 @@ tooling, CI artifacts, or a subsequent upload step.
   `npx vercel`."_
 - The `--token` option is accepted but the authenticated upload flow is not
   implemented yet; the token is acknowledged and the coming-soon note is shown.
-- Because `.nextellar/deploy` is excluded from each bundle, re-running `deploy`
-  does not accumulate old bundles inside new ones — but old bundle files remain
-  on disk until you remove them.
+- After a successful write, `deploy` keeps the latest 3 tarballs and deletes
+  older ones. Run `npx nextellar clean --deploy` to remove `.nextellar/deploy`
+  entirely.
 
 ## See also
 

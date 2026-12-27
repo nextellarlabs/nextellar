@@ -11,7 +11,7 @@
  * hand-built wallet state. So this mock exposes a genuine context rather than
  * a throwing stub, and `useWallet` reads from it.
  */
-import { createContext, useContext } from 'react';
+import { createContext, createElement, useContext, type ReactNode } from 'react';
 
 export interface WalletAccount {
   address: string;
@@ -23,7 +23,74 @@ export interface WalletAccount {
 // component tests supply whichever subset of fields the component reads.
 export type WalletContextState = Record<string, unknown>;
 
+// `tests/helpers/fixtures.ts` and `tests/helpers/render.tsx` import these
+// shapes from here; they describe the subset of the real WalletProvider's
+// context value that component/hook tests actually exercise.
+export interface MockWalletAccount {
+  address: string;
+  displayName?: string;
+}
+
+export interface MockBalance {
+  asset_type: string;
+  asset_code?: string;
+  asset_issuer?: string;
+  balance: string;
+}
+
+export interface MockWalletConfig {
+  horizonUrl?: string;
+  network?: string;
+}
+
+export interface MockWalletState {
+  connected: boolean;
+  publicKey: string | undefined;
+  walletName: string | undefined;
+  balances: MockBalance[];
+  accounts: MockWalletAccount[];
+  currentAccountIndex: number;
+  connect: (walletId?: string) => Promise<void>;
+  disconnect: () => void;
+  refreshBalances: () => Promise<void>;
+  switchAccount: (address: string) => Promise<void>;
+  /** See WalletProvider's own WalletContextState (#911). */
+  getWallets?: () => Promise<
+    Array<{ id: string; name: string; icon: string; isAvailable: boolean; url?: string }>
+  >;
+  /** See WalletProvider's own WalletContextState (#910). */
+  reconnecting?: boolean;
+  /** See WalletProvider's own WalletContextState (#1072). */
+  walletNetworkPassphrase?: string;
+  networkMismatch?: boolean;
+}
+
+export function defaultWalletState(): MockWalletState {
+  return {
+    connected: false,
+    publicKey: undefined,
+    walletName: undefined,
+    balances: [],
+    accounts: [],
+    currentAccountIndex: 0,
+    connect: async () => {},
+    disconnect: () => {},
+    refreshBalances: async () => {},
+    switchAccount: async () => {},
+  };
+}
+
+export function isUnsignedFeeBumpResult(
+  value: unknown,
+): value is { requiresSponsorSignature: true; feeBumpXdr: string } {
+  return (
+    (value as { requiresSponsorSignature?: unknown } | null)
+      ?.requiresSponsorSignature === true
+  );
+}
+
 export const WalletContext = createContext<WalletContextState | undefined>(undefined);
+
 export const WalletConfigContext = createContext<unknown>(undefined);
 
 export function useWalletConfig() {
@@ -55,7 +122,7 @@ export function WalletProvider({
 }) {
   return createElement(
     WalletContext.Provider,
-    { value: value ?? defaultWalletState() },
+    { value: (value ?? defaultWalletState()) as unknown as WalletContextState },
     children,
   );
 }
