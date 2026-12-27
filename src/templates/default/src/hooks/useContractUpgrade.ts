@@ -21,6 +21,7 @@ export interface ContractUpgradeOptions {
   contractId: string;
   sorobanRpc?: string;
   network?: "TESTNET" | "PUBLIC";
+  allowHttp?: boolean;
 }
 
 /**
@@ -123,9 +124,18 @@ export function useContractUpgrade(
 
   const resolvedSorobanRpc =
     sorobanRpc ?? providerConfig?.sorobanUrl ?? "https://soroban-testnet.stellar.org";
+  const allowHttp =
+    opts.allowHttp ??
+    (resolvedSorobanRpc.startsWith("http://") ||
+      resolvedSorobanRpc.includes("localhost") ||
+      resolvedSorobanRpc.includes("127.0.0.1"));
+
   const rpcServer = useMemo(
-    () => new rpc.Server(resolvedSorobanRpc),
-    [resolvedSorobanRpc],
+    () =>
+      allowHttp
+        ? new rpc.Server(resolvedSorobanRpc, { allowHttp: true })
+        : new rpc.Server(resolvedSorobanRpc),
+    [resolvedSorobanRpc, allowHttp],
   );
 
   // ── buildUpgradeXDR ────────────────────────────────────────────────────────
