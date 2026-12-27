@@ -28,6 +28,7 @@ await jest.unstable_mockModule("@stellar/stellar-sdk", () => ({
 const { useStellarBalances } =
   await import("../../src/templates/default/src/hooks/useStellarBalances");
 const Horizon = (await import("@stellar/stellar-sdk")).Horizon;
+const { globalHorizonRateLimiter } = await import("../../src/templates/default/src/lib/horizonRateLimiter");
 
 const ADDRESS = "GAKAESXZZO3PJPEI5FNXGFOIANZJU7NAMNU753SGVSY7GF2KK55DALUQ";
 
@@ -37,6 +38,10 @@ type BalanceShape = {
   asset_issuer?: string;
   balance: string;
   limit?: string;
+  buying_liabilities?: string;
+  selling_liabilities?: string;
+  liquidity_pool_id?: string;
+  pool_assets?: string[];
 };
 
 describe("useStellarBalances (default template)", () => {
@@ -49,6 +54,7 @@ describe("useStellarBalances (default template)", () => {
   };
 
   beforeEach(() => {
+    globalHorizonRateLimiter.reset();
     jest.clearAllMocks();
     consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
     (Horizon.Server as unknown as jest.Mock).mockImplementation(
@@ -129,6 +135,63 @@ describe("useStellarBalances (default template)", () => {
     expect(usdc?.limit).toBe("922337203685.4775807");
   });
 
+  it("preserves a balance sitting exactly at its trustline limit", async () => {
+    mockAccountsCall.mockResolvedValue({
+      balances: [
+        {
+          asset_type: "credit_alphanum4",
+          asset_code: "USDC",
+          asset_issuer: ISSUER,
+          balance: "500.0000000",
+          limit: "500.0000000",
+        },
+      ],
+    });
+
+    const { result } = renderHook(() =>
+      useStellarBalances(ADDRESS, { pollIntervalMs: null }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.balances).toHaveLength(1);
+
+    const [usdc] = result.current.balances as BalanceShape[];
+    expect(usdc.balance).toBe("500.0000000");
+    expect(usdc.limit).toBe("500.0000000");
+    expect(usdc.limit).toBe(usdc.balance);
+  });
+
+  it("preserves the maximum limit on an unlimited-trustline balance", async () => {
+    const UNLIMITED = "922337203685.4775807";
+
+    mockAccountsCall.mockResolvedValue({
+      balances: [
+        {
+          asset_type: "credit_alphanum4",
+          asset_code: "USDC",
+          asset_issuer: ISSUER,
+          balance: "1000.0000000",
+          limit: UNLIMITED,
+        },
+      ],
+    });
+
+    const { result } = renderHook(() =>
+      useStellarBalances(ADDRESS, { pollIntervalMs: null }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.balances).toHaveLength(1);
+
+    const [usdc] = result.current.balances as BalanceShape[];
+    expect(usdc.balance).toBe("1000.0000000");
+    expect(usdc.limit).toBe(UNLIMITED);
+  });
+
   it("returns an empty list (not an error) for a 404 — an unfunded account", async () => {
     mockAccountsCall.mockRejectedValue({
       response: { status: 404 },
@@ -158,6 +221,24 @@ describe("useStellarBalances (default template)", () => {
 
     expect(result.current.error).toBeInstanceOf(Error);
     expect(result.current.error?.message).toMatch(/fetch|Stellar|Horizon/i);
+    expect(result.current.balances).toEqual([]);
+  });
+
+  it("surfaces a rate-limit error when Horizon returns 429", async () => {
+    mockAccountsCall.mockRejectedValue(
+      Object.assign(new Error("Too Many Requests"), {
+        response: { status: 429 },
+      }),
+    );
+
+    const { result } = renderHook(() =>
+      useStellarBalances(ADDRESS, { pollIntervalMs: null }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.error).toBeInstanceOf(Error);
+    expect(result.current.error?.message).toMatch(/rate limit/i);
     expect(result.current.balances).toEqual([]);
   });
 
@@ -210,5 +291,65 @@ describe("useStellarBalances (default template)", () => {
 
     unmount();
     stopPolling.mockRestore();
+  });
+
+  it("preserves buying/selling liabilities, computes reserveXlm, and resolves liquidity pool share assets", async () => {
+    const poolId =
+      "dd7b1ab831c273310ddbec6f97870aa83c2fbd78ce22aded37ecbf4f7380fac7";
+    const mockPoolCall = jest.fn().mockResolvedValue({
+      reserves: [
+        { asset: "native", amount: "1000.0000000" },
+        { asset: `USDC:${ISSUER}`, amount: "500.0000000" },
+      ],
+    });
+    const serverWithPools = {
+      ...mockServer,
+      liquidityPools: jest.fn().mockReturnValue({
+        liquidityPoolId: jest.fn().mockReturnValue({ call: mockPoolCall }),
+      }),
+    };
+    (Horizon.Server as unknown as jest.Mock).mockImplementation(
+      () => serverWithPools,
+    );
+
+    mockAccountsCall.mockResolvedValue({
+      subentry_count: 2,
+      num_sponsoring: 0,
+      num_sponsored: 0,
+      balances: [
+        {
+          asset_type: "native",
+          balance: "150.0000000",
+          buying_liabilities: "2.5000000",
+          selling_liabilities: "10.0000000",
+        },
+        {
+          asset_type: "liquidity_pool_shares",
+          balance: "42.5000000",
+          liquidity_pool_id: poolId,
+        },
+      ],
+    });
+
+    const { result } = renderHook(() =>
+      useStellarBalances(ADDRESS, { pollIntervalMs: null }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.reserveXlm).toBe("2.0000000");
+
+    const native = result.current.balances.find(
+      (b: BalanceShape) => b.asset_type === "native",
+    );
+    expect(native?.buying_liabilities).toBe("2.5000000");
+    expect(native?.selling_liabilities).toBe("10.0000000");
+
+    const pool = result.current.balances.find(
+      (b: BalanceShape) => b.asset_type === "liquidity_pool_shares",
+    );
+    expect(pool?.liquidity_pool_id).toBe(poolId);
+    expect(pool?.pool_assets).toEqual(["XLM", "USDC"]);
   });
 });

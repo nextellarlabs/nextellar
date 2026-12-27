@@ -250,3 +250,206 @@ describe("sep38 (#1053)", () => {
     });
   });
 });
+
+// ── New tests for #1427 ───────────────────────────────────────────────────────
+
+describe("sep38 — #1427 validations", () => {
+  beforeEach(() => {
+    mockResolve.mockReset();
+    clearStellarTomlCache();
+    global.fetch = jest.fn();
+  });
+
+  describe("fetchSep38IndicativePrice — both amounts provided", () => {
+    it("throws when both sellAmount and buyAmount are provided", async () => {
+      await expect(
+        fetchSep38IndicativePrice({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          buyAmount: "80",
+          context: "sep6",
+        }),
+      ).rejects.toThrow(/provide sellAmount or buyAmount, not both/);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("fetchSep38FirmQuote — both amounts provided", () => {
+    it("throws when both sellAmount and buyAmount are provided", async () => {
+      await expect(
+        fetchSep38FirmQuote({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          buyAmount: "80",
+          context: "sep6",
+          authToken: "jwt-token",
+        }),
+      ).rejects.toThrow(/provide sellAmount or buyAmount, not both/);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("fetchSep38FirmQuote — asset mismatch validation", () => {
+    const futureDate = new Date(Date.now() + 60_000).toISOString();
+
+    it("throws when the server returns a different sell_asset", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({
+          id: "q1",
+          expires_at: futureDate,
+          price: "1.0",
+          sell_asset: "iso4217:EUR", // ← mismatch
+          sell_amount: "100",
+          buy_asset: "stellar:XLM:GISSUER",
+          buy_amount: "80",
+        }),
+      );
+
+      await expect(
+        fetchSep38FirmQuote({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          context: "sep6",
+          authToken: "jwt-token",
+        }),
+      ).rejects.toThrow(/sell_asset.*iso4217:EUR.*iso4217:USD/);
+    });
+
+    it("throws when the server returns a different buy_asset", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({
+          id: "q2",
+          expires_at: futureDate,
+          price: "1.0",
+          sell_asset: "iso4217:USD",
+          sell_amount: "100",
+          buy_asset: "stellar:USDC:GISSUER2", // ← mismatch
+          buy_amount: "80",
+        }),
+      );
+
+      await expect(
+        fetchSep38FirmQuote({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          context: "sep6",
+          authToken: "jwt-token",
+        }),
+      ).rejects.toThrow(/buy_asset.*GISSUER2.*GISSUER/);
+    });
+
+    it("throws when the server omits sell_amount or buy_amount", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({
+          id: "q3",
+          expires_at: futureDate,
+          price: "1.0",
+          sell_asset: "iso4217:USD",
+          sell_amount: "", // ← empty
+          buy_asset: "stellar:XLM:GISSUER",
+          buy_amount: "80",
+        }),
+      );
+
+      await expect(
+        fetchSep38FirmQuote({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          context: "sep6",
+          authToken: "jwt-token",
+        }),
+      ).rejects.toThrow(/missing sell_amount or buy_amount/);
+    });
+  });
+
+  describe("fetchSep38FirmQuote — expires_at validation", () => {
+    it("throws when expires_at is already in the past", async () => {
+      const pastDate = new Date(Date.now() - 1_000).toISOString();
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({
+          id: "q-expired",
+          expires_at: pastDate,
+          price: "1.0",
+          sell_asset: "iso4217:USD",
+          sell_amount: "100",
+          buy_asset: "stellar:XLM:GISSUER",
+          buy_amount: "80",
+        }),
+      );
+
+      await expect(
+        fetchSep38FirmQuote({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          context: "sep6",
+          authToken: "jwt-token",
+        }),
+      ).rejects.toThrow(/already expired/);
+    });
+
+    it("throws when expires_at is not a valid date string", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({
+          id: "q-bad-date",
+          expires_at: "not-a-date",
+          price: "1.0",
+          sell_asset: "iso4217:USD",
+          sell_amount: "100",
+          buy_asset: "stellar:XLM:GISSUER",
+          buy_amount: "80",
+        }),
+      );
+
+      await expect(
+        fetchSep38FirmQuote({
+          quoteServer: "https://quotes.example.org",
+          sellAsset: "iso4217:USD",
+          buyAsset: "stellar:XLM:GISSUER",
+          sellAmount: "100",
+          context: "sep6",
+          authToken: "jwt-token",
+        }),
+      ).rejects.toThrow(/invalid expires_at/);
+    });
+
+    it("accepts a quote with expires_at in the future (happy path)", async () => {
+      const futureDate = new Date(Date.now() + 60_000).toISOString();
+      (global.fetch as jest.Mock).mockResolvedValue(
+        jsonResponse({
+          id: "q-valid",
+          expires_at: futureDate,
+          price: "1.25",
+          sell_asset: "iso4217:USD",
+          sell_amount: "100",
+          buy_asset: "stellar:XLM:GISSUER",
+          buy_amount: "80",
+        }),
+      );
+
+      const result = await fetchSep38FirmQuote({
+        quoteServer: "https://quotes.example.org",
+        sellAsset: "iso4217:USD",
+        buyAsset: "stellar:XLM:GISSUER",
+        sellAmount: "100",
+        context: "sep6",
+        authToken: "jwt-token",
+      });
+
+      expect(result.kind).toBe("firm");
+      expect(result.id).toBe("q-valid");
+      expect(result.expiresAt).toBe(futureDate);
+    });
+  });
+});

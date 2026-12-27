@@ -19,6 +19,7 @@ export interface SorobanContractOptions {
   contractId: string;
   sorobanRpc?: string;
   network?: "TESTNET" | "PUBLIC";
+  allowHttp?: boolean;
 }
 
 /**
@@ -62,8 +63,16 @@ export interface SimulateContractCallResult {
    * component.
    */
   baseFee: string;
-  /** The ledger number at which the simulation was performed */
+  /** Ledger number at which the simulation was performed */
   latestLedger: number;
+  /** CPU and memory usage reported by the simulation RPC, when available. */
+  resourceUsage?: SorobanResourceUsage;
+  /** Ledger-key footprint reported by the simulation RPC, when available. */
+  footprint?: SorobanFootprint;
+  /** Alias for CPU instruction usage for convenient display. */
+  instructions?: number;
+  /** Alias for simulated memory usage in bytes. */
+  memoryBytes?: number;
 }
 
 /**
@@ -140,6 +149,8 @@ export interface SorobanContractReturn {
   ) => Promise<rpc.Api.SendTransactionResponse>;
   loading: boolean;
   error?: Error | null;
+  /** False when `contractId` is missing, a placeholder, or not a valid StrKey contract address. */
+  isConfigured?: boolean;
 }
 
 /**
@@ -252,6 +263,72 @@ function toBuffer(value: unknown): Buffer {
   throw new Error(`Cannot convert ${typeof value} to Bytes — expected Uint8Array or hex string`);
 }
 
+function toFiniteNumber(value: unknown): number {
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function countXdrArray(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === "object" && "length" in value) {
+    const length = (value as { length: unknown }).length;
+    if (typeof length === "function") {
+      return toFiniteNumber((length as () => unknown).call(value));
+    }
+    return toFiniteNumber(length);
+  }
+  if (Array.isArray(value)) return value.length;
+  return 0;
+}
+
+function extractSimulationResources(simulation: unknown): {
+  resourceUsage?: SorobanResourceUsage;
+  footprint?: SorobanFootprint;
+  instructions?: number;
+  memoryBytes?: number;
+} {
+  if (!simulation || typeof simulation !== "object") return {};
+  const record = simulation as Record<string, unknown>;
+  const cost = record.cost as Record<string, unknown> | undefined;
+  const instructions = toFiniteNumber(cost?.cpuInsns ?? record.cpuInsns);
+  const memoryBytes = toFiniteNumber(cost?.memoryBytes ?? record.memoryBytes);
+
+  let readOnlyEntries = 0;
+  let readWriteEntries = 0;
+  const transactionData = record.transactionData as unknown;
+  if (transactionData && typeof transactionData === "object") {
+    const txRecord = transactionData as Record<string, unknown>;
+    const resources = typeof txRecord.resources === "function"
+      ? (txRecord.resources as () => unknown).call(transactionData)
+      : txRecord.resources;
+    if (resources && typeof resources === "object") {
+      const resourceRecord = resources as Record<string, unknown>;
+      const footprint = typeof resourceRecord.footprint === "function"
+        ? (resourceRecord.footprint as () => unknown).call(resources)
+        : resourceRecord.footprint;
+      if (footprint && typeof footprint === "object") {
+        const fp = footprint as Record<string, unknown>;
+        readOnlyEntries = countXdrArray(typeof fp.readOnly === "function" ? (fp.readOnly as () => unknown).call(footprint) : fp.readOnly);
+        readWriteEntries = countXdrArray(typeof fp.readWrite === "function" ? (fp.readWrite as () => unknown).call(footprint) : fp.readWrite);
+      }
+    }
+  }
+
+  const footprint = readOnlyEntries || readWriteEntries
+    ? { readOnly: readOnlyEntries, readWrite: readWriteEntries }
+    : undefined;
+  const resourceUsage = instructions || memoryBytes || footprint
+    ? { instructions, memoryBytes, readOnlyEntries, readWriteEntries }
+    : undefined;
+
+  return { resourceUsage, footprint, instructions: instructions || undefined, memoryBytes: memoryBytes || undefined };
+}
+
 // ── Main hook ─────────────────────────────────────────────────────────────────
 
 /**
@@ -321,11 +398,14 @@ export function useSorobanContract(
     network = "TESTNET",
   } = opts;
 
-  if (!isValidContractId(contractId)) {
-    throw new Error(
+  const invalidContractIdError = useMemo<Error | null>(() => {
+    if (isValidContractId(contractId)) {
+      return null;
+    }
+    return new Error(
       `Invalid Soroban contract ID: "${contractId}". Must be a valid StrKey-encoded contract address (56 characters, starting with "C"). Did you forget to set your contract ID in .env.local?`,
     );
-  }
+  }, [contractId]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -333,7 +413,19 @@ export function useSorobanContract(
   const networkPassphrase =
     network === "TESTNET" ? Networks.TESTNET : Networks.PUBLIC;
 
-  const rpcServer = useMemo(() => new rpc.Server(sorobanRpc), [sorobanRpc]);
+  const allowHttp =
+    opts.allowHttp ??
+    (sorobanRpc.startsWith("http://") ||
+      sorobanRpc.includes("localhost") ||
+      sorobanRpc.includes("127.0.0.1"));
+
+  const rpcServer = useMemo(
+    () =>
+      allowHttp
+        ? new rpc.Server(sorobanRpc, { allowHttp: true })
+        : new rpc.Server(sorobanRpc),
+    [sorobanRpc, allowHttp],
+  );
 
   // ── toXdrValue ─────────────────────────────────────────────────────────────
 
@@ -728,6 +820,10 @@ export function useSorobanContract(
       name: string,
       args: TypedArg[] = []
     ): Promise<SimulateContractCallResult> => {
+      if (invalidContractIdError) {
+        setError(invalidContractIdError);
+        throw invalidContractIdError;
+      }
       setLoading(true);
       setError(null);
 
@@ -767,8 +863,15 @@ export function useSorobanContract(
             ? Number(simulation.latestLedger)
             : 0;
 
+        const resources = extractSimulationResources(simulation);
         setError(null);
-        return { result: decodedResult, minResourceFee, baseFee: BASE_FEE, latestLedger };
+        return {
+          result: decodedResult,
+          minResourceFee,
+          baseFee: String(BASE_FEE),
+          latestLedger,
+          ...resources,
+        };
       } catch (err) {
         const error = err as Error;
         setError(error);
@@ -777,7 +880,7 @@ export function useSorobanContract(
         setLoading(false);
       }
     },
-    [contractId, networkPassphrase, rpcServer, toXdrValue, fromXdrValue]
+    [contractId, invalidContractIdError, networkPassphrase, rpcServer, toXdrValue, fromXdrValue]
   );
 
   // ── buildInvokeXDR ─────────────────────────────────────────────────────────
@@ -894,6 +997,10 @@ export function useSorobanContract(
       if (calls.length === 0) {
         throw new Error("simulateBatchContractCall requires at least one call");
       }
+      if (invalidContractIdError) {
+        setError(invalidContractIdError);
+        throw invalidContractIdError;
+      }
 
       setLoading(true);
       setError(null);
@@ -941,7 +1048,7 @@ export function useSorobanContract(
         setLoading(false);
       }
     },
-    [buildSingleCallTransaction, rpcServer, fromXdrValue]
+    [buildSingleCallTransaction, invalidContractIdError, rpcServer, fromXdrValue]
   );
 
   /**
@@ -1061,6 +1168,31 @@ export function useSorobanContract(
     buildBatchInvokeXDRs,
     submitInvokeWithSecret,
     loading,
-    error,
+    error: invalidContractIdError ?? error,
+    isConfigured: invalidContractIdError === null,
   };
+}
+
+/**
+ * Resource usage metrics for a Soroban transaction simulation.
+ */
+export interface SorobanResourceUsage {
+  /** Number of CPU instructions used */
+  instructions: number;
+  /** Amount of memory used (in bytes) */
+  memoryBytes: number;
+  /** Number of read-only ledger entries accessed */
+  readOnlyEntries: number;
+  /** Number of read-write ledger entries accessed */
+  readWriteEntries: number;
+}
+
+/**
+ * Footprint size for a Soroban transaction simulation.
+ */
+export interface SorobanFootprint {
+  /** Size of the read-only footprint (in stroops) */
+  readOnly: number;
+  /** Size of the read-write footprint (in stroops) */
+  readWrite: number;
 }
