@@ -52,7 +52,7 @@ Tracked here rather than silently dropped, since a full AA audit surfaces more t
 1. **Keyboard walkthroughs** of the full scaffold-and-run flow (tab order, focus visibility, no traps) in a real browser per template.
 2. **Screen reader spot-checks** (VoiceOver/NVDA) of the wallet connect → account switch → send payment flow, to confirm the ARIA additions in this PR read the way they're intended to.
 3. **Extend automated coverage** to `NetworkSwitcher` and `CounterDemo` with the missing test mocking infrastructure (a `moduleNameMapper`/mock for `../contexts/WalletProvider` and the `@/` path alias respectively).
-4. **`minimal` and `js-defi` templates** don't ship `NetworkSwitcher`/`AccountSwitcher` at all (by design — they're the intentionally reduced templates), so the fixes above don't apply there; worth a follow-up check whenever those components are added to a template.
+4. **`js-defi` template** doesn't ship `NetworkSwitcher`/`AccountSwitcher` at all (by design — it's an intentionally reduced templates), so the fixes above don't apply there; worth a follow-up check whenever those components are added to a template.
 
 ## Testing accessibility for new components
 
