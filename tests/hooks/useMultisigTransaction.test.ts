@@ -341,8 +341,8 @@ describe("useMultisigTransaction (#1059)", () => {
         ],
         networkPassphrase: Networks.TESTNET,
       });
-      const differentTxSigned = differentTx.sign(alice);
-      const differentXdr = differentTxSigned.toXDR();
+      differentTx.sign(alice);
+      const differentXdr = differentTx.toXDR();
 
       // Attempt to add the different transaction's XDR
       act(() => {
