@@ -3,25 +3,28 @@
  */
 import { jest } from "@jest/globals";
 import { renderHook, act, waitFor } from "@testing-library/react";
-
-import { useOfferBook } from "../../src/templates/js-template/src/hooks/useOfferBook.js";
 import {
   useFakeHookTimers,
   useRealHookTimers,
   flush,
   advanceAndFlush,
 } from "../helpers/fake-timers.js";
+import {
+  HORIZON_TESTNET_URL as HORIZON_URL,
+  USDC,
+  BTC,
+} from "../helpers/fixtures";
 
-const HORIZON_URL = "https://horizon-testnet.stellar.org";
+// js-* template sources are compiled to CommonJS (see jest.config), so the
+// hook require()s "../contexts", which maps to the ESM wallet-contexts mock.
+// Node < 24.9 can't require() an ES module, so register a CommonJS stand-in.
+// Bracket access keeps babel-plugin-jest-hoist from rewriting this.
+jest["mock"]("../../src/mocks/wallet-contexts-mock", () => ({
+  useWalletConfig: () => undefined,
+}));
 
-const USDC = {
-  code: "USDC",
-  issuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-};
-const BTC = {
-  code: "BTC",
-  issuer: "GDXTJEK4JZNSTNQAWA53RZNS2GIKTDRPEUWDXELFMKU52XNECNVDVUTD",
-};
+const { useOfferBook } =
+  await import("../../src/templates/js-template/src/hooks/useOfferBook.js");
 
 function makeOrderbookResponse(bids: any[] = [], asks: any[] = []) {
   return { bids, asks };

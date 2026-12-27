@@ -1,0 +1,2 @@
+# Documented SEP-0005 Test Case 1 public example vector (allowlisted in scripts/stellar-secret-allowlist.json)
+SEP0005_DOCUMENTED_EXAMPLE_SEED=SAKICEVQLYWGSOJS4WW7HZJWAHZVEEBS527LHK5V4MLJALYKICQCJXMW

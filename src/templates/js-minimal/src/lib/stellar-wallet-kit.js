@@ -21,7 +21,7 @@ export const getKit = (network) => {
   }
 
   // Re-initialize if the network has changed, so a network switch re-points
-  // the kit instead of holding the network it was first constructed with.
+  // the kit instead of holding the network it was first constructed with (#797).
   if (kitInstance && network && network !== currentNetwork) {
     kitInstance = null;
   }
@@ -38,8 +38,7 @@ export const getKit = (network) => {
     if (walletList.includes('xbull')) modules.push(new xBullModule());
     if (walletList.includes('hana')) modules.push(new HanaModule());
 
-    // Determine network: priority to passed param, then injected placeholder,
-    // then default to TESTNET
+    // Priority to the passed param, then the injected placeholder, then TESTNET.
     const targetNetwork = network || (('{{NETWORK}}' === 'PUBLIC') ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET);
     currentNetwork = targetNetwork;
 
@@ -56,15 +55,21 @@ export const getKit = (network) => {
 // Export as function to ensure lazy evaluation
 export const kit = (network) => getKit(network);
 
-// Re-exported so callers (e.g. WalletProvider) can read the enum's runtime
-// value off this already dynamically-imported module instead of importing
-// `@creit.tech/stellar-wallets-kit` directly at module scope.
+/** The network the current kit instance was built for (null before first use). */
+export const getKitNetwork = () => currentNetwork;
+
+// Re-exported so callers can read the enum's runtime value off this module.
 export { WalletNetwork };
 
-export const signTransaction = async ({ unsignedTransaction, address }) => {
-  const { signedTxXdr } = await getKit().signTransaction(unsignedTransaction, {
+/**
+ * Signs a transaction with the connected wallet. `network` re-points the kit
+ * first if needed and `networkPassphrase` pins the network the wallet signs
+ * for (#797); both are optional for backwards compatibility.
+ */
+export const signTransaction = async ({ unsignedTransaction, address, network, networkPassphrase }) => {
+  const { signedTxXdr } = await getKit(network).signTransaction(unsignedTransaction, {
     address,
-    // Network is handled by the kit instance init
+    ...(networkPassphrase ? { networkPassphrase } : {}),
   });
 
   return signedTxXdr;

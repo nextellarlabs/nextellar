@@ -1,28 +1,43 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef, useMemo, ReactNode } from 'react';
 import {
   Horizon,
   TransactionBuilder,
   Operation,
   Networks,
   Asset,
-  Memo,
-  BASE_FEE
 } from '@stellar/stellar-sdk';
 // `ISupportedWallet`/`WalletNetwork` are only imported for their types below;
 // the runtime enum value is read off the lazily-loaded module at call sites
 // (see `loadWalletKit`) so this file never eagerly pulls in
 // `@creit.tech/stellar-wallets-kit`.
 import type { ISupportedWallet, WalletNetwork } from "@creit.tech/stellar-wallets-kit";
-import { NETWORKS } from '../config/networks';
+import { NETWORKS, NetworkConfig, assertValidNetworkUrl } from '../config/networks';
 import { storage } from '../lib/storage';
+import { toStellarMemo, type PaymentMemo } from '../lib/memo';
+import { resolveBaseFee, type FeePercentile } from '../lib/horizon-fees';
+import {
+  submitTransactionWithTimeoutRecovery,
+  type SubmissionStatus,
+  type SubmitWithTimeoutOptions,
+} from '../lib/horizon-submit';
 
 // `@creit.tech/stellar-wallets-kit` pulls in every wallet connector module
 // (Freighter, Albedo, Lobstr, xBull, Hana). None of that is needed for the
 // initial render, so it's loaded lazily and only when a wallet action is
 // actually invoked (connect, disconnect, or the mount-time auto-reconnect).
-const loadWalletKit = () => import('../lib/stellar-wallet-kit');
+// Once loaded, cache the module so subsequent `connect()` calls can invoke
+// `openModal()` synchronously within the click handler's user gesture (#1416).
+type WalletKitModule = typeof import('../lib/stellar-wallet-kit');
+let cachedWalletKitModule: WalletKitModule | null = null;
+
+const loadWalletKit = async (): Promise<WalletKitModule> => {
+  if (!cachedWalletKitModule) {
+    cachedWalletKitModule = await import('../lib/stellar-wallet-kit');
+  }
+  return cachedWalletKitModule;
+};
 
 const Server = Horizon.Server;
 
@@ -65,8 +80,46 @@ export interface PaymentOptions {
   to: string;
   amount: string;
   asset?: 'XLM' | { code: string; issuer: string };
-  memo?: string;
+  /**
+   * A plain string is a text memo (backwards compatible). Use
+   * `{ type: 'id' | 'hash' | 'return' | 'text' | 'none', value }` for the
+   * other memo types; it is validated before signing (see lib/memo.ts).
+   */
+  memo?: string | PaymentMemo;
   secret?: string;
+  /**
+   * Public key of a third party who will cover this transaction's fee via a
+   * CAP-15 fee-bump wrapper. A fee-bump's outer envelope must be signed by
+   * the sponsor's own key, which this wallet has no way to obtain — there is
+   * no sponsor-signing channel here, only their public key. So when set,
+   * sendPayment signs the inner payment as usual but does NOT submit it:
+   * it returns the *unsigned* fee-bump envelope's XDR for the caller to hand
+   * to the sponsor out-of-band (e.g. paste into another wallet) to sign and
+   * submit themselves.
+   */
+  sponsor?: string;
+  /** Explicit base fee override in stroops. Bypasses Horizon `fee_stats` when set. */
+  fee?: number | string;
+  /** Explicit fee-bump maxFee override in stroops when `sponsor` is set. */
+  maxFee?: number | string;
+  /** Percentile in Horizon `fee_stats.fee_charged` (default `'p70'`). */
+  feePercentile?: FeePercentile;
+  /** Maximum fee cap in stroops when using Horizon `fee_stats` (default `100_000`). */
+  maxFeeStroops?: number | string;
+  /** Options controlling Horizon 504 timeout recovery polling and status callbacks. */
+  timeoutRecovery?: SubmitWithTimeoutOptions;
+}
+
+/** Result of a fee-bumped sendPayment call — the sponsor still needs to sign and submit this. */
+export interface UnsignedFeeBumpResult {
+  requiresSponsorSignature: true;
+  feeBumpXdr: string;
+}
+
+export function isUnsignedFeeBumpResult(
+  value: Horizon.HorizonApi.SubmitTransactionResponse | UnsignedFeeBumpResult
+): value is UnsignedFeeBumpResult {
+  return (value as UnsignedFeeBumpResult).requiresSponsorSignature === true;
 }
 
 /**
@@ -78,20 +131,69 @@ export interface WalletAccount {
 }
 
 /**
+ * A wallet the user can pick in the connect modal (#911), as reported by the
+ * wallet kit for the active network.
+ */
+export interface WalletOption {
+  id: string;
+  name: string;
+  /** Icon URL (or data URL) supplied by the wallet kit module. */
+  icon: string;
+  /** False when the wallet's browser extension / app isn't installed. */
+  isAvailable: boolean;
+  /** Where to get the wallet when it isn't installed. */
+  url?: string;
+}
+
+/**
  * Wallet context state
  */
 interface WalletContextState {
   connected: boolean;
   publicKey?: string;
   walletName?: string;
+  /** @deprecated Read balances from `useWalletBalances()` to avoid re-rendering on every balance refresh. */
   balances: Balance[];
   accounts: WalletAccount[];
   currentAccountIndex: number;
-  connect: () => Promise<void>;
+  /**
+   * Connect a wallet. With no argument the wallet kit's own selection modal
+   * opens; pass a wallet id (from `getWallets()`) to connect that wallet
+   * directly, e.g. from the built-in `WalletSelectModal` (#911).
+   */
+  connect: (walletId?: string) => Promise<void>;
   disconnect: () => void;
+  /**
+   * Every wallet the kit was configured with, including its name, icon and
+   * whether it is installed (#911). Optional so hand-built context values
+   * (tests, stories) predating it still type-check.
+   */
+  getWallets?: () => Promise<WalletOption[]>;
+  /**
+   * True while a session persisted by a previous visit is being restored on
+   * load (#910), so the UI can say "Reconnecting..." instead of flashing a
+   * Connect button. Optional for the same reason as `getWallets`.
+   */
+  reconnecting?: boolean;
   refreshBalances: () => Promise<void>;
   switchAccount: (address: string) => Promise<void>;
-  sendPayment?: (opts: PaymentOptions) => Promise<Horizon.HorizonApi.SubmitTransactionResponse>;
+  sendPayment?: (opts: PaymentOptions) => Promise<Horizon.HorizonApi.SubmitTransactionResponse | UnsignedFeeBumpResult>;
+  /** Current payment submission lifecycle status (surfaces `'pending_timeout_check'` on Horizon 504). */
+  paymentStatus?: SubmissionStatus;
+  /**
+   * The network passphrase the connected wallet itself reports, or undefined
+   * if not connected or the wallet couldn't answer getNetwork(). Compare
+   * against WalletConfigContextState.network to detect a mismatch yourself,
+   * or just read networkMismatch below.
+   */
+  walletNetworkPassphrase?: string;
+  /**
+   * True only when a wallet is connected, reported its network, AND that
+   * network's passphrase differs from this app's configured network (#1072).
+   * False (not true) when the wallet's network is simply unknown — an
+   * unknown network is not evidence of a mismatch.
+   */
+  networkMismatch: boolean;
 }
 
 /**
@@ -103,6 +205,33 @@ interface WalletConfigContextState {
   sorobanUrl: string;
   network: string;
   switchNetwork: (networkKey: string) => void;
+  /**
+   * Every selectable network, built-in presets plus any added via
+   * `addCustomNetwork` (issue #1107). `NetworkSwitcher` renders this instead
+   * of the static `NETWORKS` import so a custom entry appears immediately.
+   *
+   * Optional so a `WalletConfigContextState` value built against a provider
+   * version predating issue #1107 (or a hand-rolled test/story mock) still
+   * type-checks — consumers fall back to the static `NETWORKS` import.
+   */
+  networks?: Record<string, NetworkConfig>;
+  /**
+   * Register a custom Horizon/Soroban RPC pair as a selectable network.
+   * Validates both URLs the same way the CLI's `doctor --horizon-url`/
+   * `--soroban-url` does (issue #831) and throws with the same message
+   * shape on failure. Persists across reloads; does not switch to it —
+   * call `switchNetwork(key)` afterwards to activate it.
+   *
+   * Optional for the same backward-compatibility reason as `networks`.
+   */
+  addCustomNetwork?: (key: string, config: Omit<NetworkConfig, 'isCustom'>) => void;
+  /**
+   * Remove a previously-added custom network. A no-op for `testnet`/
+   * `mainnet` or any key that isn't marked `isCustom` — the built-in
+   * presets can't be removed this way. Optional for the same reason as
+   * `networks`/`addCustomNetwork`.
+   */
+  removeCustomNetwork?: (key: string) => void;
 }
 
 /**
@@ -133,6 +262,13 @@ export const WalletContext = createContext<WalletContextState | undefined>(undef
 export const WalletConfigContext = createContext<WalletConfigContextState | undefined>(undefined);
 
 /**
+ * Separate context that only holds the frequently-changing balances array.
+ * Components that only display balances can subscribe here without re-rendering
+ * on every wallet state change (#1415).
+ */
+export const WalletBalancesContext = createContext<Balance[]>([]);
+
+/**
  * Wallet Provider Component
  * 
  * Wraps your app to provide wallet functionality throughout the component tree.
@@ -158,9 +294,9 @@ export const WalletConfigContext = createContext<WalletConfigContextState | unde
  */
 export function WalletProvider({
   children,
-  horizonUrl: initialHorizonUrl = process.env.NEXT_PUBLIC_HORIZON_URL || 'https://horizon-testnet.stellar.org',
-  sorobanUrl: initialSorobanUrl = process.env.NEXT_PUBLIC_SOROBAN_URL || 'https://soroban-testnet.stellar.org',
-  network: initialNetwork = (process.env.NEXT_PUBLIC_NETWORK === 'PUBLIC' ? Networks.PUBLIC : Networks.TESTNET),
+  horizonUrl: horizonUrlProp,
+  sorobanUrl: sorobanUrlProp,
+  network: networkPassphraseProp,
   inactivityTimeoutMs
 }: WalletProviderProps) {
   const [activeNetworkKey, setActiveNetworkKey] = useState<string>('testnet');
@@ -170,25 +306,85 @@ export function WalletProvider({
   const [balances, setBalances] = useState<Balance[]>([]);
   const [accounts, setAccounts] = useState<WalletAccount[]>([]);
   const [currentAccountIndex, setCurrentAccountIndex] = useState(0);
+  const [customNetworks, setCustomNetworks] = useState<Record<string, NetworkConfig>>({});
+  // The network passphrase the connected wallet itself reports (via the kit's
+  // getNetwork()), as opposed to activeNetworkPassphrase below, which is the
+  // app's configured network. They can disagree if the wallet extension is
+  // set to a different network than this app (#1072) — e.g. Freighter set to
+  // mainnet while the app is configured for testnet.
+  const [walletNetworkPassphrase, setWalletNetworkPassphrase] = useState<string>();
+  // True only while the mount-time auto-reconnect of a persisted session is
+  // in flight (#910).
+  const [reconnecting, setReconnecting] = useState(false);
+  const [paymentStatus, setPaymentStatus] = useState<SubmissionStatus>('idle');
 
   // Consecutive connect() failures, used to compute the backoff delay for
   // the *next* attempt. Not component state — it must not trigger a
   // re-render, and needs to persist across renders without resetting.
   const connectFailureCountRef = useRef(0);
 
-  // Load saved network on mount
+  // Load persisted custom networks, then the saved active network — in that
+  // order, since a saved active key may itself be a custom network that
+  // only just became known.
   useEffect(() => {
+    const savedCustom = storage.get('stellar_custom_networks');
+    let loadedCustom: Record<string, NetworkConfig> = {};
+    if (savedCustom) {
+      try {
+        loadedCustom = JSON.parse(savedCustom) as Record<string, NetworkConfig>;
+        setCustomNetworks(loadedCustom);
+      } catch {
+        // Corrupt/foreign localStorage value — ignore rather than throw on mount.
+      }
+    }
+
     const savedNetwork = storage.get('stellar_network');
-    if (savedNetwork && NETWORKS[savedNetwork]) {
+    if (savedNetwork && (NETWORKS[savedNetwork] || loadedCustom[savedNetwork])) {
       setActiveNetworkKey(savedNetwork);
     }
   }, []);
 
-  // Derive active settings from config or props
-  const config = NETWORKS[activeNetworkKey] || NETWORKS.testnet;
-  const activeHorizonUrl = initialHorizonUrl || config.horizonUrl;
-  const activeSorobanUrl = initialSorobanUrl || config.sorobanUrl;
-  const activeNetworkPassphrase = initialNetwork || config.passphrase;
+  // Every selectable network: built-in presets plus custom entries.
+  const networks = useMemo(
+    () => ({ ...NETWORKS, ...customNetworks }),
+    [customNetworks],
+  );
+
+  const addCustomNetwork = useCallback(
+    (key: string, networkConfig: Omit<NetworkConfig, 'isCustom'>) => {
+      if (!key.trim()) {
+        throw new Error('Invalid network key: must not be empty.');
+      }
+      if (NETWORKS[key]) {
+        throw new Error(`Invalid network key: "${key}" is a reserved built-in network name.`);
+      }
+      assertValidNetworkUrl(networkConfig.horizonUrl, 'Horizon URL');
+      assertValidNetworkUrl(networkConfig.sorobanUrl, 'Soroban URL');
+
+      setCustomNetworks((prev) => {
+        const next = { ...prev, [key]: { ...networkConfig, isCustom: true } };
+        storage.set('stellar_custom_networks', JSON.stringify(next));
+        return next;
+      });
+    },
+    []
+  );
+
+  const removeCustomNetwork = useCallback((key: string) => {
+    setCustomNetworks((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      storage.set('stellar_custom_networks', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  // Derive active settings from the selected network; explicit props override.
+  const config = networks[activeNetworkKey] || NETWORKS.testnet;
+  const activeHorizonUrl = horizonUrlProp ?? config.horizonUrl;
+  const activeSorobanUrl = sorobanUrlProp ?? config.sorobanUrl;
+  const activeNetworkPassphrase = networkPassphraseProp ?? config.passphrase;
 
   const [server, setServer] = useState(() => new Server(activeHorizonUrl));
   const serverRef = useRef(server);
@@ -260,88 +456,140 @@ export function WalletProvider({
   /**
    * Connect to a Stellar wallet using the modal interface.
    *
-   * Retries back off exponentially (#1070): if the previous attempt(s)
-   * failed — extension not installed, user rejected, RPC unreachable, etc.
-   * — this call first waits `connectBackoffDelayMs(failureCount)` before
-   * opening the modal again, so a user (or integrator code) hammering
-   * "Connect" after a failure doesn't hit the wallet/network on every
-   * click. A successful connection resets the counter, so the next fresh
-   * attempt is always eager.
+   * Opens the wallet selection modal immediately (without waiting on any
+   * retry backoff delay first) so the browser's transient user activation
+   * from the click gesture is preserved (#1416). Retries back off
+   * exponentially (#1070) on the connection attempt itself (`setWallet` /
+   * `getAddress`) once a wallet is selected — or when `connect(walletId)` is
+   * called directly: if previous attempt(s) failed — extension not installed,
+   * user rejected, RPC unreachable, etc. — the connection attempt waits
+   * `connectBackoffDelayMs(failureCount)` before invoking the wallet adapter.
+   * Errors thrown inside `onWalletSelected` are caught and counted toward
+   * backoff rather than escaping the kit's DOM event listener. A successful
+   * connection (or explicit `disconnect()`) resets the counter, so a fresh
+   * session is always eager.
    */
-  const connect = useCallback(async () => {
-    const backoffDelay = connectBackoffDelayMs(connectFailureCountRef.current);
-    if (backoffDelay > 0) {
-      await sleep(backoffDelay);
-    }
-
+  const connect = useCallback(async (walletId?: string) => {
     try {
-      // Get fresh kit instance (handles dynamic options)
-      const { kit, WalletNetwork } = await loadWalletKit();
+      // Get fresh kit instance (handles dynamic options).
+      // When the kit module is already cached, avoid yielding before
+      // openModal() so the modal opens synchronously in the user's click
+      // handler (#1416).
+      const { kit, WalletNetwork } = cachedWalletKitModule ?? (await loadWalletKit());
       const walletNetwork = activeNetworkKey === 'mainnet' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET;
       const currentKit = kit(walletNetwork);
 
+      const attemptConnect = async (option: ISupportedWallet) => {
+        const backoffDelay = connectBackoffDelayMs(connectFailureCountRef.current);
+        if (backoffDelay > 0) {
+          await sleep(backoffDelay);
+        }
+
+        currentKit.setWallet(option.id);
+
+        const { address } = await currentKit.getAddress();
+        const { name } = option;
+
+        // Reached a real address — the connection succeeded. Reset the
+        // backoff counter so the next connect() (e.g. after a future
+        // disconnect) starts eager again.
+        connectFailureCountRef.current = 0;
+
+        // Not every wallet can answer getNetwork() (some, notably
+        // hardware wallets, throw or omit it) — a failure here must not
+        // fail the whole connection, it just means the mismatch banner
+        // has nothing to compare and stays hidden.
+        try {
+          const { networkPassphrase } = await currentKit.getNetwork();
+          setWalletNetworkPassphrase(networkPassphrase);
+        } catch {
+          setWalletNetworkPassphrase(undefined);
+        }
+
+        // Create or update account list
+        const newAccount: WalletAccount = {
+          address,
+          displayName: `${name} - ${address.slice(0, 6)}...${address.slice(-6)}`,
+        };
+
+        setPublicKey(address);
+        setWalletName(name);
+        setConnected(true);
+
+        // Check if account already exists in list
+        setAccounts((prevAccounts) => {
+          const existingIndex = prevAccounts.findIndex((acc) => acc.address === address);
+          let updatedAccounts: WalletAccount[];
+          let newIndex: number;
+
+          if (existingIndex >= 0) {
+            // Account already exists, switch to it
+            updatedAccounts = prevAccounts;
+            newIndex = existingIndex;
+          } else {
+            // New account, add to list
+            updatedAccounts = [...prevAccounts, newAccount];
+            newIndex = updatedAccounts.length - 1;
+          }
+
+          setCurrentAccountIndex(newIndex);
+          saveAccountsToStorage(updatedAccounts, newIndex, option.id);
+          return updatedAccounts;
+        });
+
+        storage.set('stellar_wallet_connected', 'true');
+        storage.set('stellar_wallet_id', option.id);
+        storage.set('stellar_wallet_address', address);
+        storage.set('stellar_wallet_name', name);
+
+        // Load balances
+        try {
+          const account = await serverRef.current.accounts().accountId(address).call();
+          setBalances(account.balances);
+        } catch (error: unknown) {
+          if (error && typeof error === 'object' && 'response' in error && (error as { response?: { status?: number } }).response?.status === 404) {
+            setBalances([]);
+          } else {
+            console.error('Failed to load balances:', error);
+            setBalances([]);
+          }
+        }
+      };
+
+      // `openModal()` invokes `onWalletSelected` from a DOM event listener
+      // without awaiting it, so any error thrown here would escape the outer
+      // try/catch as an unhandled rejection and fail to increment backoff
+      // (#1416). Catch and count connection failures directly inside the
+      // callback.
+      const onWalletSelected = async (option: ISupportedWallet) => {
+        try {
+          await attemptConnect(option);
+        } catch (error) {
+          connectFailureCountRef.current += 1;
+          console.error('Failed to connect wallet:', error);
+        }
+      };
+
+      // `typeof` guard: `<button onClick={connect}>` (the documented usage)
+      // passes a click event here, which must keep opening the kit modal.
+      if (typeof walletId === 'string' && walletId.length > 0) {
+        // Direct connect from the built-in selection modal (#911): skip the
+        // kit's modal and connect the chosen wallet.
+        const wallets = await currentKit.getSupportedWallets();
+        const option = wallets.find((w) => w.id === walletId);
+        if (!option) {
+          throw new Error(`Wallet "${walletId}" is not configured for this app.`);
+        }
+        if (!option.isAvailable) {
+          throw new Error(`${option.name} is not installed.`);
+        }
+        await attemptConnect(option);
+        return;
+      }
+
       await currentKit.openModal({
         modalTitle: "Connect to your favorite wallet",
-        onWalletSelected: async (option: ISupportedWallet) => {
-          currentKit.setWallet(option.id);
-
-          const { address } = await currentKit.getAddress();
-          const { name } = option;
-
-          // Reached a real address — the connection succeeded. Reset the
-          // backoff counter so the next connect() (e.g. after a future
-          // disconnect) starts eager again.
-          connectFailureCountRef.current = 0;
-
-          // Create or update account list
-          const newAccount: WalletAccount = {
-            address,
-            displayName: `${name} - ${address.slice(0, 6)}...${address.slice(-6)}`,
-          };
-
-          setPublicKey(address);
-          setWalletName(name);
-          setConnected(true);
-
-          // Check if account already exists in list
-          setAccounts((prevAccounts) => {
-            const existingIndex = prevAccounts.findIndex((acc) => acc.address === address);
-            let updatedAccounts: WalletAccount[];
-            let newIndex: number;
-
-            if (existingIndex >= 0) {
-              // Account already exists, switch to it
-              updatedAccounts = prevAccounts;
-              newIndex = existingIndex;
-            } else {
-              // New account, add to list
-              updatedAccounts = [...prevAccounts, newAccount];
-              newIndex = updatedAccounts.length - 1;
-            }
-
-            setCurrentAccountIndex(newIndex);
-            saveAccountsToStorage(updatedAccounts, newIndex, option.id);
-            return updatedAccounts;
-          });
-
-          storage.set('stellar_wallet_connected', 'true');
-          storage.set('stellar_wallet_id', option.id);
-          storage.set('stellar_wallet_address', address);
-          storage.set('stellar_wallet_name', name);
-
-          // Load balances
-          try {
-            const account = await serverRef.current.accounts().accountId(address).call();
-            setBalances(account.balances);
-          } catch (error: unknown) {
-            if (error && typeof error === 'object' && 'response' in error && (error as { response?: { status?: number } }).response?.status === 404) {
-              setBalances([]);
-            } else {
-              console.error('Failed to load balances:', error);
-              setBalances([]);
-            }
-          }
-        },
+        onWalletSelected,
       });
     } catch (error) {
       connectFailureCountRef.current += 1;
@@ -363,6 +611,7 @@ export function WalletProvider({
       setBalances([]);
       setAccounts([]);
       setCurrentAccountIndex(0);
+      setWalletNetworkPassphrase(undefined);
       // An explicit disconnect is a clean slate — the next connect() should
       // be eager, not penalized by failures from a previous session.
       connectFailureCountRef.current = 0;
@@ -380,6 +629,23 @@ export function WalletProvider({
       console.error('Failed to disconnect wallet:', error);
     }
   }, [accountsStorageKey, accountIndexStorageKey]);
+
+  /**
+   * List the configured wallets with icon, name and install state for the
+   * active network (#911). Feeds `WalletSelectModal`.
+   */
+  const getWallets = useCallback(async (): Promise<WalletOption[]> => {
+    const { kit, WalletNetwork } = await loadWalletKit();
+    const walletNetwork = activeNetworkKey === 'mainnet' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET;
+    const wallets = await kit(walletNetwork).getSupportedWallets();
+    return wallets.map((w) => ({
+      id: w.id,
+      name: w.name,
+      icon: w.icon,
+      isAvailable: w.isAvailable,
+      url: w.url,
+    }));
+  }, [activeNetworkKey]);
 
   /**
    * Inactivity auto-lock (opt-in via `inactivityTimeoutMs`).
@@ -457,17 +723,17 @@ export function WalletProvider({
    * Switch the active network.
    */
   const switchNetwork = useCallback((networkKey: string) => {
-    if (!NETWORKS[networkKey]) return;
-    
+    if (!NETWORKS[networkKey] && !customNetworks[networkKey]) return;
+
     // Changing network requires disconnecting the current session
     // since accounts and balances are network-specific.
     if (connected) {
       disconnect();
     }
-    
+
     storage.set('stellar_network', networkKey);
     setActiveNetworkKey(networkKey);
-  }, [connected, disconnect]);
+  }, [connected, disconnect, customNetworks]);
 
   /**
    * Refresh balances for the connected wallet
@@ -491,7 +757,7 @@ export function WalletProvider({
   /**
    * Send a payment transaction
    */
-  const sendPayment = useCallback(async (opts: PaymentOptions): Promise<Horizon.HorizonApi.SubmitTransactionResponse> => {
+  const sendPayment = useCallback(async (opts: PaymentOptions): Promise<Horizon.HorizonApi.SubmitTransactionResponse | UnsignedFeeBumpResult> => {
     if (!publicKey || !connected) {
       throw new Error('Wallet not connected');
     }
@@ -502,8 +768,14 @@ export function WalletProvider({
         ? Asset.native()
         : new Asset(opts.asset.code, opts.asset.issuer);
 
+      const fee = await resolveBaseFee(serverRef.current, {
+        fee: opts.fee,
+        percentile: opts.feePercentile,
+        maxFeeStroops: opts.maxFeeStroops,
+      });
+
       const txBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
+        fee,
         networkPassphrase: activeNetworkPassphrase,
       }).addOperation(
         Operation.payment({
@@ -513,8 +785,9 @@ export function WalletProvider({
         })
       );
 
-      if (opts.memo) {
-        txBuilder.addMemo(Memo.text(opts.memo));
+      const memo = toStellarMemo(opts.memo);
+      if (memo) {
+        txBuilder.addMemo(memo);
       }
 
       const transaction = txBuilder.setTimeout(30).build();
@@ -536,7 +809,38 @@ export function WalletProvider({
       }
 
       const signedTransaction = TransactionBuilder.fromXDR(signedTxXdr, activeNetworkPassphrase);
-      const result = await serverRef.current.submitTransaction(signedTransaction);
+
+      if (opts.sponsor) {
+        // A fee-bump envelope must itself be signed by the sponsor, which
+        // this wallet has no channel to obtain — only their public key was
+        // supplied. Build the unsigned fee-bump wrapper and hand its XDR
+        // back to the caller; it's the sponsor's own wallet that needs to
+        // sign and submit it from here.
+        const feeBumpMaxFee = await resolveBaseFee(serverRef.current, {
+          fee: opts.maxFee ?? opts.fee,
+          percentile: opts.feePercentile,
+          maxFeeStroops: opts.maxFeeStroops,
+        });
+        const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
+          opts.sponsor,
+          feeBumpMaxFee,
+          signedTransaction as import('@stellar/stellar-sdk').Transaction,
+          activeNetworkPassphrase
+        );
+        return { requiresSponsorSignature: true, feeBumpXdr: feeBumpTx.toXDR() };
+      }
+
+      const result = await submitTransactionWithTimeoutRecovery<Horizon.HorizonApi.SubmitTransactionResponse>(
+        serverRef.current,
+        signedTransaction,
+        {
+          ...opts.timeoutRecovery,
+          onStatusChange: (nextStatus, info) => {
+            setPaymentStatus(nextStatus);
+            opts.timeoutRecovery?.onStatusChange?.(nextStatus, info);
+          },
+        }
+      );
 
       await refreshBalances();
       return result;
@@ -555,6 +859,7 @@ export function WalletProvider({
       const savedName = storage.get('stellar_wallet_name');
 
       if (wasConnected === 'true' && savedWalletId && savedAddress) {
+        setReconnecting(true);
         try {
           const { kit, WalletNetwork } = await loadWalletKit();
           const walletNetwork = activeNetworkKey === 'mainnet' ? WalletNetwork.PUBLIC : WalletNetwork.TESTNET;
@@ -562,10 +867,26 @@ export function WalletProvider({
           currentKit.setWallet(savedWalletId);
           const { address } = await currentKit.getAddress();
 
+          if (address !== savedAddress) {
+            // The wallet now reports a different account than the one that
+            // was persisted (#910). Restoring silently would connect an
+            // account the user never chose here, and leaving the stale
+            // session in storage would retry on every reload — so forget it
+            // and let the user connect explicitly.
+            throw new Error('Persisted wallet session no longer matches the wallet.');
+          }
+
           if (address === savedAddress) {
             setPublicKey(address);
             setWalletName(savedName || 'Unknown');
             setConnected(true);
+
+            try {
+              const { networkPassphrase } = await currentKit.getNetwork();
+              setWalletNetworkPassphrase(networkPassphrase);
+            } catch {
+              setWalletNetworkPassphrase(undefined);
+            }
 
             // Load saved accounts or create new account list
             const { accounts: savedAccounts, index: savedIndex } = loadAccountsFromStorage(savedWalletId);
@@ -603,6 +924,8 @@ export function WalletProvider({
           storage.remove('stellar_wallet_id');
           storage.remove('stellar_wallet_address');
           storage.remove('stellar_wallet_name');
+        } finally {
+          setReconnecting(false);
         }
       }
     };
@@ -610,33 +933,83 @@ export function WalletProvider({
     autoReconnect();
   }, [activeNetworkKey, loadAccountsFromStorage, saveAccountsToStorage, accountsStorageKey, accountIndexStorageKey]);
 
-  const walletValue: WalletContextState = {
-    connected,
-    publicKey,
-    walletName,
-    balances,
-    accounts,
-    currentAccountIndex,
-    connect,
-    disconnect,
-    refreshBalances,
-    switchAccount,
-    sendPayment: connected ? sendPayment : undefined,
-  };
+  const networkMismatch =
+    connected &&
+    !!walletNetworkPassphrase &&
+    walletNetworkPassphrase !== activeNetworkPassphrase;
 
-  const configValue: WalletConfigContextState = {
-    activeNetworkKey,
-    horizonUrl: activeHorizonUrl,
-    sorobanUrl: activeSorobanUrl,
-    network: activeNetworkPassphrase,
-    switchNetwork,
-  };
+  const walletValue: WalletContextState = useMemo(
+    () => ({
+      connected,
+      publicKey,
+      walletName,
+      balances,
+      accounts,
+      currentAccountIndex,
+      connect,
+      disconnect,
+      getWallets,
+      reconnecting,
+      refreshBalances,
+      switchAccount,
+      sendPayment: connected ? sendPayment : undefined,
+      paymentStatus,
+      walletNetworkPassphrase,
+      networkMismatch,
+    }),
+    // `balances` is intentionally included here: the deprecated field on
+    // WalletContextState must stay in sync. Components that re-render too
+    // often on balance changes should migrate to `useWalletBalances()`.
+    [
+      connected,
+      publicKey,
+      walletName,
+      balances,
+      accounts,
+      currentAccountIndex,
+      connect,
+      disconnect,
+      getWallets,
+      reconnecting,
+      refreshBalances,
+      switchAccount,
+      sendPayment,
+      paymentStatus,
+      walletNetworkPassphrase,
+      networkMismatch,
+    ],
+  );
+
+  const configValue: WalletConfigContextState = useMemo(
+    () => ({
+      activeNetworkKey,
+      horizonUrl: activeHorizonUrl,
+      sorobanUrl: activeSorobanUrl,
+      network: activeNetworkPassphrase,
+      switchNetwork,
+      networks,
+      addCustomNetwork,
+      removeCustomNetwork,
+    }),
+    [
+      activeNetworkKey,
+      activeHorizonUrl,
+      activeSorobanUrl,
+      activeNetworkPassphrase,
+      switchNetwork,
+      networks,
+      addCustomNetwork,
+      removeCustomNetwork,
+    ],
+  );
 
   return (
     <WalletConfigContext.Provider value={configValue}>
-      <WalletContext.Provider value={walletValue}>
-        {children}
-      </WalletContext.Provider>
+      <WalletBalancesContext.Provider value={balances}>
+        <WalletContext.Provider value={walletValue}>
+          {children}
+        </WalletContext.Provider>
+      </WalletBalancesContext.Provider>
     </WalletConfigContext.Provider>
   );
 }
@@ -692,4 +1065,27 @@ export function useWallet(): WalletContextState {
  */
 export function useWalletConfig(): WalletConfigContextState | undefined {
   return useContext(WalletConfigContext);
+}
+
+/**
+ * Hook to subscribe only to the wallet's balance list (#1415).
+ *
+ * Balances refresh frequently (after every payment, on reconnect, etc.).
+ * Consuming from this dedicated context instead of `useWallet().balances`
+ * means only components that actually display balances re-render on each
+ * refresh — components that only need `connected`, `publicKey`, or the
+ * callbacks are unaffected.
+ *
+ * Must be used within a `WalletProvider`.
+ *
+ * @example
+ * ```tsx
+ * function BalanceDisplay() {
+ *   const balances = useWalletBalances();
+ *   return <ul>{balances.map(b => <li key={b.asset_code}>{b.balance}</li>)}</ul>;
+ * }
+ * ```
+ */
+export function useWalletBalances(): Balance[] {
+  return useContext(WalletBalancesContext);
 }

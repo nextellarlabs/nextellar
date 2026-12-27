@@ -9,6 +9,7 @@ import {
   Contract,
   Account,
   StrKey,
+  BASE_FEE,
 } from "@stellar/stellar-sdk";
 
 /**
@@ -18,6 +19,7 @@ export interface SorobanContractOptions {
   contractId: string;
   sorobanRpc?: string;
   network?: "TESTNET" | "PUBLIC";
+  allowHttp?: boolean;
 }
 
 /**
@@ -47,10 +49,52 @@ export interface SimulateContractCallResult {
   result: unknown;
   /**
    * Minimum resource fee (in stroops) that the network requires for this
-   * transaction, as reported by the Soroban RPC.
+   * transaction, as reported by the Soroban RPC. This covers Soroban-specific
+   * costs (CPU/memory instructions, ledger reads/writes) and is on top of
+   * `baseFee`.
    */
   minResourceFee: string;
-  /** The ledger number at which the simulation was performed */
+  /**
+   * Classic per-operation base fee (in stroops) used to build the simulated
+   * transaction — the same "inclusion fee" component that applies to every
+   * Stellar transaction, Soroban or not. Currently fixed at the network's
+   * `BASE_FEE` (100 stroops); surfaced here so callers can show the full fee
+   * picture (`baseFee + minResourceFee`) rather than just the resource
+   * component.
+   */
+  baseFee: string;
+  /** Ledger number at which the simulation was performed */
+  latestLedger: number;
+  /** CPU and memory usage reported by the simulation RPC, when available. */
+  resourceUsage?: SorobanResourceUsage;
+  /** Ledger-key footprint reported by the simulation RPC, when available. */
+  footprint?: SorobanFootprint;
+  /** Alias for CPU instruction usage for convenient display. */
+  instructions?: number;
+  /** Alias for simulated memory usage in bytes. */
+  memoryBytes?: number;
+}
+
+/**
+ * A single contract-function invocation, used to describe one call of a
+ * batch (see {@link SorobanContractReturn.simulateBatchContractCall} and
+ * {@link SorobanContractReturn.buildBatchInvokeXDRs} for why a "batch" is a
+ * set of independent calls rather than one multi-operation transaction).
+ */
+export interface ContractCallSpec {
+  /** Contract function name. */
+  name: string;
+  /** Arguments; each may be a plain JS value or `{ value, type }` for disambiguation. */
+  args: TypedArg[];
+}
+
+/** Result of one call within a `simulateBatchContractCall` batch. */
+export interface BatchCallResult {
+  /** Decoded return value from that call's simulation. */
+  result: unknown;
+  /** Minimum resource fee (in stroops) for that call's own transaction. */
+  minResourceFee: string;
+  /** The ledger number at which that call's simulation was performed. */
   latestLedger: number;
 }
 
@@ -64,12 +108,49 @@ export interface SorobanContractReturn {
     args: TypedArg[]
   ) => Promise<SimulateContractCallResult>;
   buildInvokeXDR: (name: string, args: TypedArg[]) => Promise<string>;
+  /**
+   * Simulate several independent contract calls "as a batch" — concurrently,
+   * against the same contract — and return each one's decoded result.
+   *
+   * **Not** a single atomic multi-operation transaction: the Soroban
+   * protocol hard-caps a transaction containing a host-function invocation
+   * (`InvokeHostFunctionOp`) at **exactly one operation**, and rejects any
+   * transaction mixing it with other operations — enforced by stellar-core's
+   * `validateSorobanOpsConsistency` at validation time (`txMALFORMED`), not
+   * merely an RPC/simulation restriction. See `buildBatchInvokeXDRs` for the
+   * corresponding submission-ready builder and its caveats.
+   */
+  simulateBatchContractCall: (calls: ContractCallSpec[]) => Promise<BatchCallResult[]>;
+  /**
+   * Build one unsigned invocation XDR **per call** in `calls`, sharing a
+   * single source account loaded once so their sequence numbers are
+   * consecutive and ready to sign and submit back-to-back (each call is its
+   * own transaction — see `simulateBatchContractCall`'s doc for why one
+   * multi-operation transaction isn't possible here). Submission is still
+   * the caller's responsibility (e.g. via a wallet adapter or
+   * `submitInvokeWithSecret`, called once per returned XDR, in order); this
+   * does **not** submit anything itself, and the batch is not atomic — a
+   * later call can succeed even if an earlier one in the same batch failed.
+   *
+   * @param calls - Ordered list of `{ name, args }` calls, all against `contractId`
+   * @param sourceAccount - Public key of the account whose sequence number
+   *   the batch's transactions consume, in order. Required because building
+   *   valid consecutive-sequence-number transactions needs a real starting
+   *   sequence number — the dummy-account trick `buildInvokeXDR` uses for a
+   *   single simulate-only transaction doesn't extend to a submittable batch.
+   */
+  buildBatchInvokeXDRs: (
+    calls: ContractCallSpec[],
+    sourceAccount: string
+  ) => Promise<string[]>;
   submitInvokeWithSecret: (
     xdr: string,
     secret: string
   ) => Promise<rpc.Api.SendTransactionResponse>;
   loading: boolean;
   error?: Error | null;
+  /** False when `contractId` is missing, a placeholder, or not a valid StrKey contract address. */
+  isConfigured?: boolean;
 }
 
 /**
@@ -182,6 +263,72 @@ function toBuffer(value: unknown): Buffer {
   throw new Error(`Cannot convert ${typeof value} to Bytes — expected Uint8Array or hex string`);
 }
 
+function toFiniteNumber(value: unknown): number {
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function countXdrArray(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === "object" && "length" in value) {
+    const length = (value as { length: unknown }).length;
+    if (typeof length === "function") {
+      return toFiniteNumber((length as () => unknown).call(value));
+    }
+    return toFiniteNumber(length);
+  }
+  if (Array.isArray(value)) return value.length;
+  return 0;
+}
+
+function extractSimulationResources(simulation: unknown): {
+  resourceUsage?: SorobanResourceUsage;
+  footprint?: SorobanFootprint;
+  instructions?: number;
+  memoryBytes?: number;
+} {
+  if (!simulation || typeof simulation !== "object") return {};
+  const record = simulation as Record<string, unknown>;
+  const cost = record.cost as Record<string, unknown> | undefined;
+  const instructions = toFiniteNumber(cost?.cpuInsns ?? record.cpuInsns);
+  const memoryBytes = toFiniteNumber(cost?.memoryBytes ?? record.memoryBytes);
+
+  let readOnlyEntries = 0;
+  let readWriteEntries = 0;
+  const transactionData = record.transactionData as unknown;
+  if (transactionData && typeof transactionData === "object") {
+    const txRecord = transactionData as Record<string, unknown>;
+    const resources = typeof txRecord.resources === "function"
+      ? (txRecord.resources as () => unknown).call(transactionData)
+      : txRecord.resources;
+    if (resources && typeof resources === "object") {
+      const resourceRecord = resources as Record<string, unknown>;
+      const footprint = typeof resourceRecord.footprint === "function"
+        ? (resourceRecord.footprint as () => unknown).call(resources)
+        : resourceRecord.footprint;
+      if (footprint && typeof footprint === "object") {
+        const fp = footprint as Record<string, unknown>;
+        readOnlyEntries = countXdrArray(typeof fp.readOnly === "function" ? (fp.readOnly as () => unknown).call(footprint) : fp.readOnly);
+        readWriteEntries = countXdrArray(typeof fp.readWrite === "function" ? (fp.readWrite as () => unknown).call(footprint) : fp.readWrite);
+      }
+    }
+  }
+
+  const footprint = readOnlyEntries || readWriteEntries
+    ? { readOnly: readOnlyEntries, readWrite: readWriteEntries }
+    : undefined;
+  const resourceUsage = instructions || memoryBytes || footprint
+    ? { instructions, memoryBytes, readOnlyEntries, readWriteEntries }
+    : undefined;
+
+  return { resourceUsage, footprint, instructions: instructions || undefined, memoryBytes: memoryBytes || undefined };
+}
+
 // ── Main hook ─────────────────────────────────────────────────────────────────
 
 /**
@@ -251,11 +398,14 @@ export function useSorobanContract(
     network = "TESTNET",
   } = opts;
 
-  if (!isValidContractId(contractId)) {
-    throw new Error(
+  const invalidContractIdError = useMemo<Error | null>(() => {
+    if (isValidContractId(contractId)) {
+      return null;
+    }
+    return new Error(
       `Invalid Soroban contract ID: "${contractId}". Must be a valid StrKey-encoded contract address (56 characters, starting with "C"). Did you forget to set your contract ID in .env.local?`,
     );
-  }
+  }, [contractId]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -263,7 +413,19 @@ export function useSorobanContract(
   const networkPassphrase =
     network === "TESTNET" ? Networks.TESTNET : Networks.PUBLIC;
 
-  const rpcServer = useMemo(() => new rpc.Server(sorobanRpc), [sorobanRpc]);
+  const allowHttp =
+    opts.allowHttp ??
+    (sorobanRpc.startsWith("http://") ||
+      sorobanRpc.includes("localhost") ||
+      sorobanRpc.includes("127.0.0.1"));
+
+  const rpcServer = useMemo(
+    () =>
+      allowHttp
+        ? new rpc.Server(sorobanRpc, { allowHttp: true })
+        : new rpc.Server(sorobanRpc),
+    [sorobanRpc, allowHttp],
+  );
 
   // ── toXdrValue ─────────────────────────────────────────────────────────────
 
@@ -580,7 +742,7 @@ export function useSorobanContract(
         const operation = contract.call(name, ...args.map(toXdrValue));
 
         const txBuilder = new TransactionBuilder(dummyAccount, {
-          fee: "100",
+          fee: BASE_FEE,
           networkPassphrase,
         })
           .addOperation(operation)
@@ -598,8 +760,8 @@ export function useSorobanContract(
           throw simErr;
         }
 
-        if ("restorePreamble" in simulation && (simulation as Record<string, unknown>).restorePreamble) {
-          const preamble = (simulation as Record<string, any>).restorePreamble;
+        if ("restorePreamble" in simulation && (simulation as unknown as Record<string, unknown>).restorePreamble) {
+          const preamble = (simulation as unknown as Record<string, any>).restorePreamble;
           const restoreErr = new Error(
             `Footprint expired; restore transaction required. Min resource fee: ${preamble?.minResourceFee ?? "100"}`
           );
@@ -658,6 +820,10 @@ export function useSorobanContract(
       name: string,
       args: TypedArg[] = []
     ): Promise<SimulateContractCallResult> => {
+      if (invalidContractIdError) {
+        setError(invalidContractIdError);
+        throw invalidContractIdError;
+      }
       setLoading(true);
       setError(null);
 
@@ -669,7 +835,7 @@ export function useSorobanContract(
         const operation = contract.call(name, ...args.map(toXdrValue));
 
         const txBuilder = new TransactionBuilder(dummyAccount, {
-          fee: "100",
+          fee: BASE_FEE,
           networkPassphrase,
         })
           .addOperation(operation)
@@ -697,8 +863,15 @@ export function useSorobanContract(
             ? Number(simulation.latestLedger)
             : 0;
 
+        const resources = extractSimulationResources(simulation);
         setError(null);
-        return { result: decodedResult, minResourceFee, latestLedger };
+        return {
+          result: decodedResult,
+          minResourceFee,
+          baseFee: String(BASE_FEE),
+          latestLedger,
+          ...resources,
+        };
       } catch (err) {
         const error = err as Error;
         setError(error);
@@ -707,7 +880,7 @@ export function useSorobanContract(
         setLoading(false);
       }
     },
-    [contractId, networkPassphrase, rpcServer, toXdrValue, fromXdrValue]
+    [contractId, invalidContractIdError, networkPassphrase, rpcServer, toXdrValue, fromXdrValue]
   );
 
   // ── buildInvokeXDR ─────────────────────────────────────────────────────────
@@ -737,7 +910,7 @@ export function useSorobanContract(
         const operation = contract.call(name, ...args.map(toXdrValue));
 
         const txBuilder = new TransactionBuilder(dummyAccount, {
-          fee: "100",
+          fee: BASE_FEE,
           networkPassphrase,
         })
           .addOperation(operation)
@@ -755,6 +928,197 @@ export function useSorobanContract(
       }
     },
     [contractId, networkPassphrase, toXdrValue]
+  );
+
+  // ── Batch helpers ──────────────────────────────────────────────────────────
+  //
+  // IMPORTANT: Soroban's protocol hard-caps a transaction containing a
+  // host-function invocation at *exactly one operation*, and rejects any
+  // transaction mixing it with other operations (classic or Soroban) —
+  // enforced by stellar-core's `validateSorobanOpsConsistency` at
+  // transaction-validation time (txMALFORMED), independent of and in
+  // addition to what the RPC's simulateTransaction/prepareTransaction docs
+  // already say ("should include exactly one operation"). So there is no
+  // such thing as "one transaction, multiple contract-call operations" for
+  // Soroban — the two helpers below batch at the *call* level instead: they
+  // build/simulate several independent single-operation transactions
+  // together, which is the closest real equivalent.
+
+  /**
+   * Build a single-operation invocation transaction for one call, using a
+   * caller-supplied `Account` (so sequence numbers can be chained across a
+   * batch) or a dummy one (for simulate-only use). Shared by
+   * `simulateBatchContractCall` and `buildBatchInvokeXDRs`.
+   */
+  const buildSingleCallTransaction = useCallback(
+    (name: string, args: TypedArg[], sourceAccount: Account) => {
+      const contract = new Contract(contractId);
+      const operation = contract.call(name, ...args.map(toXdrValue));
+
+      return new TransactionBuilder(sourceAccount, {
+        fee: BASE_FEE,
+        networkPassphrase,
+      })
+        .addOperation(operation)
+        .setTimeout(30)
+        .build();
+    },
+    [contractId, networkPassphrase, toXdrValue]
+  );
+
+  /**
+   * Simulate a batch of independent contract calls concurrently and return
+   * each one's decoded result.
+   *
+   * Each call is simulated in its **own** transaction (see the note above
+   * this section for why one multi-operation transaction isn't possible),
+   * run in parallel via `Promise.all` — this batches the client-side
+   * round-trips, not the on-chain transaction itself. Calls are fully
+   * independent: none can see another's result, and one call failing
+   * rejects the whole batch (fail-fast, matching `Promise.all` semantics) —
+   * use `Promise.allSettled` yourself around individual `simulateContractCall`
+   * calls instead if you need partial-failure tolerance.
+   *
+   * @param calls - List of `{ name, args }` calls, all against `contractId`
+   * @returns One `BatchCallResult` per call, in the same order as `calls`
+   * @throws If `calls` is empty, or if any call's simulation fails
+   *
+   * @example
+   * ```tsx
+   * const results = await simulateBatchContractCall([
+   *   { name: 'balance', args: [{ value: 'GABC...', type: 'address' }] },
+   *   { name: 'balance', args: [{ value: 'GDEF...', type: 'address' }] },
+   * ]);
+   * console.log(results.map((r) => r.result));
+   * ```
+   */
+  const simulateBatchContractCall = useCallback(
+    async (calls: ContractCallSpec[]): Promise<BatchCallResult[]> => {
+      if (calls.length === 0) {
+        throw new Error("simulateBatchContractCall requires at least one call");
+      }
+      if (invalidContractIdError) {
+        setError(invalidContractIdError);
+        throw invalidContractIdError;
+      }
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const results = await Promise.all(
+          calls.map(async ({ name, args }) => {
+            const dummyKeypair = Keypair.random();
+            const dummyAccount = new Account(dummyKeypair.publicKey(), "0");
+            const transaction = buildSingleCallTransaction(name, args, dummyAccount);
+            const simulation = await rpcServer.simulateTransaction(transaction);
+
+            if ("error" in simulation && simulation.error) {
+              throw new Error(
+                `Simulation failed for "${name}": ${simulation.error}`
+              );
+            }
+
+            const result =
+              "result" in simulation && simulation.result?.retval
+                ? fromXdrValue(simulation.result.retval)
+                : null;
+
+            const minResourceFee =
+              "minResourceFee" in simulation
+                ? String(simulation.minResourceFee)
+                : "0";
+
+            const latestLedger =
+              "latestLedger" in simulation
+                ? Number(simulation.latestLedger)
+                : 0;
+
+            return { result, minResourceFee, latestLedger };
+          })
+        );
+
+        setError(null);
+        return results;
+      } catch (err) {
+        const error = err as Error;
+        setError(error);
+        throw error;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [buildSingleCallTransaction, invalidContractIdError, rpcServer, fromXdrValue]
+  );
+
+  /**
+   * Build one unsigned invocation XDR per call in `calls`, with consecutive
+   * sequence numbers off a single fetched `sourceAccount` — ready to sign
+   * and submit **in order**, back-to-back, as a batch of transactions (see
+   * the note above this section for why they can't be one transaction).
+   *
+   * This does not sign or submit anything: sign each returned XDR (e.g. via
+   * `submitInvokeWithSecret`, once per XDR, in the returned order — signing
+   * later ones out of order will fail since each spends the previous
+   * transaction's sequence number) or hand them to a wallet adapter.
+   *
+   * @param calls - Ordered list of `{ name, args }` calls, all against `contractId`
+   * @param sourceAccount - Public key of the account whose current sequence
+   *   number the batch's transactions consume, starting from `seq + 1`.
+   * @returns Unsigned XDR strings, one per call, in the same order as `calls`
+   * @throws If `calls` is empty, or if `sourceAccount` can't be loaded
+   *
+   * @example
+   * ```tsx
+   * const xdrs = await buildBatchInvokeXDRs(
+   *   [
+   *     { name: 'transfer', args: [{ value: 'GABC...', type: 'address' }, 100] },
+   *     { name: 'transfer', args: [{ value: 'GDEF...', type: 'address' }, 200] },
+   *   ],
+   *   walletPublicKey,
+   * );
+   * for (const xdr of xdrs) {
+   *   const signed = await wallet.signTransaction(xdr);
+   *   await submitInvokeWithSecret(signed, secret); // or your wallet's submit flow
+   * }
+   * ```
+   */
+  const buildBatchInvokeXDRs = useCallback(
+    async (calls: ContractCallSpec[], sourceAccount: string): Promise<string[]> => {
+      if (calls.length === 0) {
+        throw new Error("buildBatchInvokeXDRs requires at least one call");
+      }
+      if (!isValidContractId(contractId)) {
+        const err = new Error(`Invalid Soroban contract ID: "${contractId}". Must be a valid StrKey-encoded contract address (56 characters, starting with "C"). Did you forget to set your contract ID in .env.local?`);
+        setError(err);
+        throw err;
+      }
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const account = await rpcServer.getAccount(sourceAccount);
+
+        const xdrs = calls.map(({ name, args }) => {
+          const transaction = buildSingleCallTransaction(name, args, account);
+          // Each built transaction already incremented `account`'s internal
+          // sequence number (TransactionBuilder does this as a side effect),
+          // so the next iteration's transaction picks up the next sequence.
+          return transaction.toXDR();
+        });
+
+        setError(null);
+        return xdrs;
+      } catch (err) {
+        const error = err as Error;
+        setError(error);
+        throw error;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [contractId, rpcServer, buildSingleCallTransaction]
   );
 
   // ── submitInvokeWithSecret ─────────────────────────────────────────────────
@@ -800,8 +1164,35 @@ export function useSorobanContract(
     callFunction,
     simulateContractCall,
     buildInvokeXDR,
+    simulateBatchContractCall,
+    buildBatchInvokeXDRs,
     submitInvokeWithSecret,
     loading,
-    error,
+    error: invalidContractIdError ?? error,
+    isConfigured: invalidContractIdError === null,
   };
+}
+
+/**
+ * Resource usage metrics for a Soroban transaction simulation.
+ */
+export interface SorobanResourceUsage {
+  /** Number of CPU instructions used */
+  instructions: number;
+  /** Amount of memory used (in bytes) */
+  memoryBytes: number;
+  /** Number of read-only ledger entries accessed */
+  readOnlyEntries: number;
+  /** Number of read-write ledger entries accessed */
+  readWriteEntries: number;
+}
+
+/**
+ * Footprint size for a Soroban transaction simulation.
+ */
+export interface SorobanFootprint {
+  /** Size of the read-only footprint (in stroops) */
+  readOnly: number;
+  /** Size of the read-write footprint (in stroops) */
+  readWrite: number;
 }
