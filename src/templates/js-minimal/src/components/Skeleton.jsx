@@ -11,13 +11,18 @@
  *
  * @param {{ width?: string, height?: string, className?: string }} props
  */
-export function Skeleton({ width = 'w-full', height = 'h-4', className = '' }) {
-  return (
-    <div
-      className={`animate-pulse rounded bg-gray-200 dark:bg-gray-700 ${width} ${height} ${className}`}
-      aria-hidden="true"
-    />
-  );
+export function Skeleton({ width = 'w-full', height = 'h-4', className = '', label }) {
+  const classes = `animate-pulse rounded bg-gray-200 dark:bg-gray-700 ${width} ${height} ${className}`;
+
+  if (label) {
+    return (
+      <div className={classes} role="status" aria-live="polite" aria-busy="true" aria-label={label}>
+        <span className="sr-only">{label}...</span>
+      </div>
+    );
+  }
+
+  return <div className={classes} aria-hidden="true" />;
 }
 
 function DefaultSkeletonRow() {
