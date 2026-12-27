@@ -23,8 +23,16 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function fakePopup() {
+  const location = {
+    href: "about:blank",
+    replace: jest.fn(function (this: { href: string }, url: string) {
+      this.href = url;
+    }),
+  };
   return {
     closed: false,
+    opener: window as unknown,
+    location,
     close: jest.fn(function (this: { closed: boolean }) {
       this.closed = true;
     }),
@@ -65,7 +73,7 @@ describe("useSep24Interactive (js-template, #1241)", () => {
     jest.useRealTimers();
   });
 
-  it("opens the interactive URL in a popup with callback=postMessage", async () => {
+  it("opens a blank popup synchronously and navigates it to the interactive URL with callback=postMessage", async () => {
     const popup = fakePopup();
     const openWindow = jest.fn(() => popup as unknown as Window);
     const { result } = renderHook(() =>
@@ -82,7 +90,9 @@ describe("useSep24Interactive (js-template, #1241)", () => {
 
     expect(result.current.status).toBe("interactive");
     expect(result.current.transactionId).toBe("tx-1");
-    const opened = new URL(openWindow.mock.calls[0][0]);
+    expect(openWindow.mock.calls[0][0]).toBe("about:blank");
+    expect(openWindow.mock.calls[0][2]).not.toContain("noopener=no");
+    const opened = new URL(popup.location.href);
     expect(opened.origin).toBe(ORIGIN);
     expect(opened.searchParams.get("callback")).toBe("postMessage");
     expect(result.current.url).toBe(opened.toString());
@@ -277,5 +287,40 @@ describe("useSep24Interactive (js-template, #1241)", () => {
     act(() => result.current.reset());
     expect(result.current.status).toBe("idle");
     expect(result.current.url).toBeNull();
+  });
+
+  it("stops polling on HTTP 401 and surfaces auth_expired in js-template", async () => {
+    jest.useFakeTimers();
+    let pollCalls = 0;
+    const fetchImpl = jest.fn(async (url: string) => {
+      if (String(url).includes("/interactive")) {
+        return jsonResponse({
+          type: "interactive_customer_info_needed",
+          url: `${ORIGIN}/kyc?token=t`,
+          id: "tx-1",
+        });
+      }
+      pollCalls += 1;
+      return jsonResponse({ error: "expired jwt" }, 401);
+    });
+    const { result } = renderHook(() =>
+      useSep24Interactive({
+        fetchImpl,
+        openWindow: () => fakePopup() as unknown as Window,
+        pollIntervalMs: 1000,
+      }),
+    );
+    await act(async () => {
+      await result.current.start(START);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.status).toBe("auth_expired"));
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(pollCalls).toBe(1);
   });
 });

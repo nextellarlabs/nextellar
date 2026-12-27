@@ -1,7 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-    "hello_world"
+    "counter",
+    "hello_world",
+    "counter",
+    "token",
+    "escrow"
 ]
 
 [profile.release]
