@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  *
  * Targets the js-template copy of useSorobanContract (plain JS, no types).
- * jest.config.mjs compiles templates/js-*/src/**\/*.js to CJS specifically
+ * jest.config.mjs compiles templates/js-*.../src/** / *.js to CJS specifically
  * so this file's `.js` hook module loads under Jest — see the
  * `collectCoverageFrom`-adjacent comment there for why that transform
  * exists. The TypeScript default-template hook has its own coverage in
@@ -10,7 +10,6 @@
  */
 import { jest } from "@jest/globals";
 import { renderHook, act, waitFor } from "@testing-library/react";
-import * as StellarSDK from "@stellar/stellar-sdk";
 
 // ── Module mocking (must be top-level awaited before any dynamic imports) ─────
 //
@@ -29,31 +28,62 @@ const mockRpcServerConstructor = jest.fn(() => ({
 // Minimal xdr stubs
 const mockXdr = {
   ScVal: {
-    scvString: (s: string) => ({ switch: () => ({ name: "scvString" }), str: () => ({ toString: () => s }), _tag: "string", _val: s }),
-    scvI32: (n: number) => ({ switch: () => ({ name: "scvI32" }), i32: () => n, _tag: "i32", _val: n }),
-    scvBool: (b: boolean) => ({ switch: () => ({ name: "scvBool" }), b: () => b, _tag: "bool", _val: b }),
-    scvVec: (items: unknown[]) => ({ switch: () => ({ name: "scvVec" }), vec: () => items }),
-    scvMap: (entries: unknown[]) => ({ switch: () => ({ name: "scvMap" }), map: () => entries }),
-    scvSymbol: (s: string) => ({ switch: () => ({ name: "scvSymbol" }), sym: () => ({ toString: () => s }) }),
+    scvString: (s: string) => ({
+      switch: () => ({ name: "scvString" }),
+      str: () => ({ toString: () => s }),
+      _tag: "string",
+      _val: s,
+    }),
+    scvI32: (n: number) => ({
+      switch: () => ({ name: "scvI32" }),
+      i32: () => n,
+      _tag: "i32",
+      _val: n,
+    }),
+    scvBool: (b: boolean) => ({
+      switch: () => ({ name: "scvBool" }),
+      b: () => b,
+      _tag: "bool",
+      _val: b,
+    }),
+    scvVec: (items: unknown[]) => ({
+      switch: () => ({ name: "scvVec" }),
+      vec: () => items,
+    }),
+    scvMap: (entries: unknown[]) => ({
+      switch: () => ({ name: "scvMap" }),
+      map: () => entries,
+    }),
+    scvSymbol: (s: string) => ({
+      switch: () => ({ name: "scvSymbol" }),
+      sym: () => ({ toString: () => s }),
+    }),
   },
-  ScValType: {
-    scvString: () => ({ name: "scvString" }),
-    scvI32: () => ({ name: "scvI32" }),
-    scvBool: () => ({ name: "scvBool" }),
-    scvVec: () => ({ name: "scvVec" }),
-    scvMap: () => ({ name: "scvMap" }),
-    scvSymbol: () => ({ name: "scvSymbol" }),
-    scvVoid: () => ({ name: "scvVoid" }),
-    scvU32: () => ({ name: "scvU32" }),
-    scvI64: () => ({ name: "scvI64" }),
-    scvU64: () => ({ name: "scvU64" }),
-    scvU128: () => ({ name: "scvU128" }),
-    scvI128: () => ({ name: "scvI128" }),
-    scvBytes: () => ({ name: "scvBytes" }),
-    scvAddress: () => ({ name: "scvAddress" }),
-    scvTimepoint: () => ({ name: "scvTimepoint" }),
-    scvDuration: () => ({ name: "scvDuration" }),
-  },
+  // Real SDK enum members are singletons and the hook compares them by
+  // reference, so each mock member must return the same object every call.
+  ScValType: Object.fromEntries(
+    [
+      "scvString",
+      "scvI32",
+      "scvBool",
+      "scvVec",
+      "scvMap",
+      "scvSymbol",
+      "scvVoid",
+      "scvU32",
+      "scvI64",
+      "scvU64",
+      "scvU128",
+      "scvI128",
+      "scvBytes",
+      "scvAddress",
+      "scvTimepoint",
+      "scvDuration",
+    ].map((name) => {
+      const member = { name };
+      return [name, () => member];
+    }),
+  ),
   ScMapEntry: jest.fn(),
   Uint64: { fromString: (s: string) => s },
   Int64: { fromString: (s: string) => s },
@@ -75,13 +105,15 @@ const mockTxBuilder = {
 };
 const mockTransactionBuilderConstructor = jest.fn(() => mockTxBuilder);
 // fromXDR is a static method
-(mockTransactionBuilderConstructor as unknown as Record<string, unknown>).fromXDR = jest.fn(() => mockTransaction);
+(
+  mockTransactionBuilderConstructor as unknown as Record<string, unknown>
+).fromXDR = jest.fn(() => mockTransaction);
 
 const mockKeypair = { publicKey: jest.fn(() => "GDUMMY_KEY") };
 const mockKeypairRandom = jest.fn(() => mockKeypair);
 const mockKeypairFromSecret = jest.fn(() => mockKeypair);
 
-await jest.unstable_mockModule("@stellar/stellar-sdk", () => ({
+const mockSdk = () => ({
   rpc: {
     Server: mockRpcServerConstructor,
   },
@@ -92,25 +124,39 @@ await jest.unstable_mockModule("@stellar/stellar-sdk", () => ({
     })),
   },
   Contract: mockContractConstructor,
-  Account: jest.fn(() => ({ accountId: () => "GDUMMY", sequenceNumber: () => "0" })),
+  Account: jest.fn(() => ({
+    accountId: () => "GDUMMY",
+    sequenceNumber: () => "0",
+  })),
   TransactionBuilder: mockTransactionBuilderConstructor,
-  Networks: { TESTNET: "Test SDF Network ; September 2015", PUBLIC: "Public Global Stellar Network ; September 2015" },
+  Networks: {
+    TESTNET: "Test SDF Network ; September 2015",
+    PUBLIC: "Public Global Stellar Network ; September 2015",
+  },
   Keypair: { random: mockKeypairRandom, fromSecret: mockKeypairFromSecret },
   StrKey: {
-    isValidContract: jest.fn((id: string) => id.startsWith("C") && id.length === 56),
+    isValidContract: jest.fn(
+      (id: string) => id.startsWith("C") && id.length === 56,
+    ),
   },
-}));
+});
+
+// jest.config compiles js-template sources to CommonJS, so the hook loads the
+// SDK via require(); register the mock for both module systems. Bracket
+// access keeps babel-plugin-jest-hoist from rewriting this into a require()
+// call, which doesn't exist in an ESM test file.
+jest["mock"]("@stellar/stellar-sdk", () => mockSdk());
+await jest.unstable_mockModule("@stellar/stellar-sdk", mockSdk);
 
 // Import the hook AFTER mocking the SDK
-const { useSorobanContract } = await import(
-  "../../src/templates/js-template/src/hooks/useSorobanContract.js"
-);
+const { useSorobanContract } =
+  await import("../../src/templates/js-template/src/hooks/useSorobanContract.js");
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const SOROBAN_RPC_URL = "https://soroban-testnet.stellar.org";
-const VALID_CONTRACT_ID = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
-const VALID_ACCOUNT_ADDRESS = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+const VALID_CONTRACT_ID =
+  "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -148,7 +194,9 @@ describe("useSorobanContract (js-template)", () => {
     mockTxBuilder.setTimeout.mockReturnThis();
     mockTxBuilder.build.mockReturnValue(mockTransaction);
     mockTransactionBuilderConstructor.mockImplementation(() => mockTxBuilder);
-    (mockTransactionBuilderConstructor as unknown as Record<string, unknown>).fromXDR = jest.fn(() => mockTransaction);
+    (
+      mockTransactionBuilderConstructor as unknown as Record<string, unknown>
+    ).fromXDR = jest.fn(() => mockTransaction);
   });
 
   // ── callFunction ─────────────────────────────────────────────────────────
@@ -159,7 +207,10 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let output: unknown;
@@ -176,7 +227,10 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     await act(async () => {
@@ -198,7 +252,10 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let output: unknown;
@@ -215,7 +272,10 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let output: unknown;
@@ -228,7 +288,10 @@ describe("useSorobanContract (js-template)", () => {
 
   it("buildInvokeXDR returns a non-empty base64 string", async () => {
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let txXdr = "";
@@ -240,19 +303,34 @@ describe("useSorobanContract (js-template)", () => {
     expect(txXdr.length).toBeGreaterThan(0);
   });
 
-  it("invalid contract ID throws immediately", () => {
-    expect(() =>
-      renderHook(() =>
-        useSorobanContract({ contractId: "invalid-contract-id", sorobanRpc: SOROBAN_RPC_URL })
-      )
-    ).toThrow(/Invalid Soroban contract ID/);
+  it("invalid contract ID returns an error state instead of throwing on render", async () => {
+    const { result } = renderHook(() =>
+      useSorobanContract({
+        contractId: "invalid-contract-id",
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
+    );
+
+    expect(result.current.isConfigured).toBe(false);
+    expect(result.current.error).toBeInstanceOf(Error);
+    expect(result.current.error?.message).toMatch(
+      /Invalid Soroban contract ID/,
+    );
+
+    await expect(
+      result.current.callFunction("get_count", []),
+    ).rejects.toThrow(/Invalid Soroban contract ID/);
+    expect(mockSimulateTransaction).not.toHaveBeenCalled();
   });
 
   it("simulation RPC error is surfaced through error state", async () => {
     mockSimulateTransaction.mockRejectedValue(new Error("RPC unavailable"));
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let thrown: Error | undefined;
@@ -274,7 +352,10 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let thrown: Error | undefined;
@@ -300,10 +381,15 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
-    let preview: { result: unknown; minResourceFee: string; latestLedger: number } | undefined;
+    let preview:
+      | { result: unknown; minResourceFee: string; latestLedger: number }
+      | undefined;
     await act(async () => {
       preview = await result.current.simulateContractCall("get_value", []);
     });
@@ -321,10 +407,15 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
-    let preview: { result: unknown; minResourceFee: string; latestLedger: number } | undefined;
+    let preview:
+      | { result: unknown; minResourceFee: string; latestLedger: number }
+      | undefined;
     await act(async () => {
       preview = await result.current.simulateContractCall("no_return", []);
     });
@@ -332,12 +423,26 @@ describe("useSorobanContract (js-template)", () => {
     expect(preview!.result).toBeNull();
     expect(preview!.minResourceFee).toBe("200");
     expect(preview!.latestLedger).toBe(1234);
-  it("invalid contract ID is surfaced", () => {
-    expect(() =>
-      renderHook(() =>
-        useSorobanContract({ contractId: "invalid-contract-id", sorobanRpc: SOROBAN_RPC_URL })
-      )
-    ).toThrow(/Invalid Soroban contract ID/);
+  });
+
+  it("placeholder contract ID returns an error state and rejects simulateContractCall", async () => {
+    const { result } = renderHook(() =>
+      useSorobanContract({
+        contractId: "C_REPLACE_WITH_YOUR_CONTRACT_ID",
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
+    );
+
+    expect(result.current.isConfigured).toBe(false);
+    expect(result.current.error).toBeInstanceOf(Error);
+    expect(result.current.error?.message).toMatch(
+      /Invalid Soroban contract ID/,
+    );
+
+    await expect(
+      result.current.simulateContractCall("get_value", []),
+    ).rejects.toThrow(/Invalid Soroban contract ID/);
+    expect(mockSimulateTransaction).not.toHaveBeenCalled();
   });
 
   it("simulateContractCall surfaces simulation error and sets error state", async () => {
@@ -346,7 +451,10 @@ describe("useSorobanContract (js-template)", () => {
     });
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let thrown: Error | undefined;
@@ -371,7 +479,10 @@ describe("useSorobanContract (js-template)", () => {
     mockSimulateTransaction.mockReturnValue(pending);
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     // Start the call without awaiting
@@ -398,14 +509,17 @@ describe("useSorobanContract (js-template)", () => {
 
   it("simulateContractCall is exposed on the hook return value", () => {
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     expect(typeof result.current.simulateContractCall).toBe("function");
   });
 
   it("handles restore footprint flow when simulation returns restorePreamble", async () => {
-    jest.spyOn(rpc.Server.prototype, "simulateTransaction").mockResolvedValue({
+    mockSimulateTransaction.mockResolvedValue({
       restorePreamble: {
         minResourceFee: "500",
         transactionData: "AAAAAQAAAA==",
@@ -414,7 +528,10 @@ describe("useSorobanContract (js-template)", () => {
     } as never);
 
     const { result } = renderHook(() =>
-      useSorobanContract({ contractId: VALID_CONTRACT_ID, sorobanRpc: SOROBAN_RPC_URL })
+      useSorobanContract({
+        contractId: VALID_CONTRACT_ID,
+        sorobanRpc: SOROBAN_RPC_URL,
+      }),
     );
 
     let res: any;
@@ -426,7 +543,7 @@ describe("useSorobanContract (js-template)", () => {
       expect.objectContaining({
         requiresRestore: true,
         restorePreamble: expect.objectContaining({ minResourceFee: "500" }),
-      })
+      }),
     );
     expect(result.current.error?.message).toContain("Footprint expired");
   });
