@@ -126,7 +126,9 @@ export function formatInstallRemediation(
   cwd: string,
   packageManager: string,
 ): string {
-  const relativeDir = path.relative(process.cwd(), cwd) || ".";
+  // Forward slashes work for cd in every shell, including on Windows.
+  const relativeDir =
+    path.relative(process.cwd(), cwd).split(path.sep).join("/") || ".";
   const quotedDir = relativeDir.includes(" ")
     ? JSON.stringify(relativeDir)
     : relativeDir;
