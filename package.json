@@ -20,6 +20,7 @@
     "audit:strict": "npm audit --audit-level=low --json > audit-report.json",
     "generate:bindings": "ts-node bin/generate-soroban-bindings.ts",
     "contracts:test": "cd src/templates/contracts-template/contracts && cargo test",
+    "generate:completions": "node dist/bin/generate-completions.js",
     "clean": "rimraf dist",
     "verify:pack": "node scripts/verify-pack-contents.mjs",
     "analyze:bundles": "node scripts/analyze-template-bundles.mjs",
@@ -30,7 +31,7 @@
     "test:visual": "node scripts/visual-regression.mjs",
     "templates:matrix": "node scripts/generate-template-matrix.mjs",
     "templates:matrix:check": "node scripts/generate-template-matrix.mjs --check",
-    "prepublishOnly": "npm run clean && npm test && npm run build",
+    "prepublishOnly": "npm run clean && npm test && npm run build && npm run generate:completions",
     "prepare": "husky"
   },
   "engines": {
@@ -60,6 +61,7 @@
   "files": [
     "dist",
     "src/templates",
+    "completions",
     "README.md",
     "LICENSE"
   ],
