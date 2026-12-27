@@ -6,6 +6,10 @@ export type Balance = {
   asset_issuer?: string;
   balance: string;
   limit?: string;
+  buying_liabilities?: string;
+  selling_liabilities?: string;
+  liquidity_pool_id?: string;
+  pool_assets?: string[];
 };
 
 export type BalanceScenario = 'loading' | 'empty' | 'populated' | 'error';

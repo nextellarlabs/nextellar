@@ -11,6 +11,7 @@ import {
   Operation,
   BASE_FEE,
 } from "@stellar/stellar-sdk";
+import { useWalletConfig } from "../contexts";
 import { isValidContractId } from "./useSorobanContract";
 
 /**
@@ -102,9 +103,10 @@ function toWasmHashBuffer(newWasmHash: Buffer | string): Buffer {
 export function useContractUpgrade(
   opts: ContractUpgradeOptions,
 ): ContractUpgradeReturn {
+  const providerConfig = useWalletConfig();
   const {
     contractId,
-    sorobanRpc = "https://soroban-testnet.stellar.org",
+    sorobanRpc,
     network = "TESTNET",
   } = opts;
 
@@ -120,18 +122,20 @@ export function useContractUpgrade(
   const networkPassphrase =
     network === "TESTNET" ? Networks.TESTNET : Networks.PUBLIC;
 
+  const resolvedSorobanRpc =
+    sorobanRpc ?? providerConfig?.sorobanUrl ?? "https://soroban-testnet.stellar.org";
   const allowHttp =
     opts.allowHttp ??
-    (sorobanRpc.startsWith("http://") ||
-      sorobanRpc.includes("localhost") ||
-      sorobanRpc.includes("127.0.0.1"));
+    (resolvedSorobanRpc.startsWith("http://") ||
+      resolvedSorobanRpc.includes("localhost") ||
+      resolvedSorobanRpc.includes("127.0.0.1"));
 
   const rpcServer = useMemo(
     () =>
       allowHttp
-        ? new rpc.Server(sorobanRpc, { allowHttp: true })
-        : new rpc.Server(sorobanRpc),
-    [sorobanRpc, allowHttp],
+        ? new rpc.Server(resolvedSorobanRpc, { allowHttp: true })
+        : new rpc.Server(resolvedSorobanRpc),
+    [resolvedSorobanRpc, allowHttp],
   );
 
   // ── buildUpgradeXDR ────────────────────────────────────────────────────────

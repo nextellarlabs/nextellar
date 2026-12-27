@@ -1,14 +1,15 @@
-import os from "os";
 import path from "path";
 import fs from "fs-extra";
 import pc from "picocolors";
+import { isTelemetryDisabledByEnv, isTruthyEnvFlag } from "./telemetry.js";
+import { getNextellarHomeStateDir } from "./nextellar-home.js";
+import { compareVersions } from "./semver.js";
 
 // A function, not a module-load-time constant: tests need to point this at
-// a temp directory, and re-reading os.homedir() per call costs nothing on
-// the once-a-day cold path this guards.
+// a temp directory, and re-reading the override/homedir per call costs
+// nothing on the once-a-day cold path this guards.
 function getUpdateCheckStatePath(): string {
-  const base = process.env.NEXTELLAR_HOME_OVERRIDE || os.homedir();
-  return path.join(base, ".nextellar", "update-check.json");
+  return path.join(getNextellarHomeStateDir(), "update-check.json");
 }
 
 const REGISTRY_URL = "https://registry.npmjs.org/nextellar/latest";
@@ -45,23 +46,9 @@ async function writeState(state: UpdateCheckState): Promise<void> {
   }
 }
 
-/**
- * Compares two "x.y.z" version strings. Returns true if `latest` is strictly
- * newer than `current`. Deliberately simple (no pre-release/build metadata
- * handling) since the registry's "latest" dist-tag is always a plain
- * release version.
- */
+/** A notice requires two comparable versions and a strict increase in precedence. */
 export function isNewerVersion(current: string, latest: string): boolean {
-  const parse = (v: string) => v.split(".").map((part) => parseInt(part, 10) || 0);
-  const a = parse(current);
-  const b = parse(latest);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const x = a[i] ?? 0;
-    const y = b[i] ?? 0;
-    if (y > x) return true;
-    if (y < x) return false;
-  }
-  return false;
+  return compareVersions(current, latest) === -1;
 }
 
 async function fetchLatestVersion(): Promise<string | null> {
@@ -96,13 +83,15 @@ export interface UpdateNotifierOptions {
  * disabled: an update notice is not essential CLI behavior, and users who
  * opted out of network calls should see none.
  */
-export async function maybeNotifyUpdate(options: UpdateNotifierOptions): Promise<void> {
+export async function maybeNotifyUpdate(
+  options: UpdateNotifierOptions,
+): Promise<void> {
   const { currentVersion, noTelemetryFlag } = options;
 
   if (
     noTelemetryFlag ||
-    process.env.NEXTELLAR_TELEMETRY_DISABLED ||
-    process.env.NEXTELLAR_NO_UPDATE_NOTIFIER ||
+    isTelemetryDisabledByEnv() ||
+    isTruthyEnvFlag(process.env.NEXTELLAR_NO_UPDATE_NOTIFIER) ||
     process.env.CI
   ) {
     return;
@@ -111,7 +100,8 @@ export async function maybeNotifyUpdate(options: UpdateNotifierOptions): Promise
   const state = await readState();
   const now = Date.now();
   const isCacheFresh =
-    typeof state.lastCheckedAt === "number" && now - state.lastCheckedAt < CHECK_INTERVAL_MS;
+    typeof state.lastCheckedAt === "number" &&
+    now - state.lastCheckedAt < CHECK_INTERVAL_MS;
 
   let latestVersion = isCacheFresh ? state.latestKnownVersion : undefined;
 

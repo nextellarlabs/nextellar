@@ -39,7 +39,13 @@ describe("feature registry", () => {
     expect(getFeature("balance-display")?.files).toEqual([
       "components/BalanceDisplay.tsx",
     ]);
-    expect(getFeature("send-form")?.files).toEqual(["components/SendForm.tsx"]);
+    expect(getFeature("send-form")?.files).toEqual([
+      "lib/memo.ts",
+      "lib/sep1.ts",
+      "lib/sep2.ts",
+      "hooks/useFederationLookup.ts",
+      "components/SendForm.tsx",
+    ]);
     expect(getFeature("transaction-list")?.files).toEqual([
       "components/TransactionList.tsx",
     ]);
@@ -140,6 +146,26 @@ describe("feature registry", () => {
           "lib/sep24.ts",
         ]),
       );
+    });
+  });
+
+  describe("sep10-auth feature (#1448)", () => {
+    it("is registered", () => {
+      expect(getFeatureIds()).toContain("sep10-auth");
+    });
+
+    it("includes the hook and the libs it imports", () => {
+      expect(getFeature("sep10-auth")?.files).toEqual(
+        expect.arrayContaining([
+          "hooks/useSep10Auth.ts",
+          "lib/sep10.ts",
+          "lib/storage.ts",
+        ]),
+      );
+    });
+
+    it("depends on the wallet feature, which signs the challenge", () => {
+      expect(getFeature("sep10-auth")?.dependsOn).toContain("wallet");
     });
   });
 

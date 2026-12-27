@@ -89,6 +89,38 @@ describe("runAdd", () => {
         await read(templateFile("default", "hooks/useStellarWallet.ts")),
       );
     });
+
+    it.each(["npm", "yarn", "pnpm", "bun", "  PNPM  ", "Yarn", "\tBUN\n"])(
+      "accepts valid or mixed-case --package-manager %j",
+      async (pm) => {
+        const cwd = await makeProject();
+        const result = await runAdd("wallet", {
+          cwd,
+          skipInstall: true,
+          packageManager: pm,
+        });
+        expect(result.success).toBe(true);
+      },
+    );
+
+    it.each(["pnmp", "deno", "", "   "])(
+      "rejects unsupported --package-manager %j before writing files",
+      async (invalid) => {
+        const cwd = await makeProject();
+        await expect(
+          runAdd("wallet", {
+            cwd,
+            skipInstall: true,
+            packageManager: invalid,
+          }),
+        ).rejects.toThrow(
+          /Unsupported package manager .*Supported package managers: npm, yarn, pnpm, bun\./,
+        );
+        expect(
+          await fs.pathExists(path.join(cwd, "src/hooks/useStellarWallet.ts")),
+        ).toBe(false);
+      },
+    );
   });
 
   describe("template resolution", () => {
@@ -114,26 +146,26 @@ describe("runAdd", () => {
 
     it("falls back to the default template and says so when a file is missing", async () => {
       const cwd = await makeProject("defi");
-      // The defi template ships no Soroban hooks today.
+      // The defi template ships no federation lookup hook.
       expect(
         await fs.pathExists(
-          templateFile("defi", "hooks/useSorobanContract.ts"),
+          templateFile("defi", "hooks/useFederationLookup.ts"),
         ),
       ).toBe(false);
 
-      const result = await runAdd("contracts", { cwd, skipInstall: true });
+      const result = await runAdd("send-form", { cwd, skipInstall: true });
 
       expect(result.success).toBe(true);
       expect(
-        await read(path.join(cwd, "src/hooks/useSorobanContract.ts")),
+        await read(path.join(cwd, "src/hooks/useFederationLookup.ts")),
       ).toBe(
-        await read(templateFile("default", "hooks/useSorobanContract.ts")),
+        await read(templateFile("default", "hooks/useFederationLookup.ts")),
       );
 
       const logged = output();
       expect(logged).toContain("copied from");
-      expect(logged).toContain("hooks/useSorobanContract.ts");
-      expect(logged).toContain("hooks/useSorobanEvents.ts");
+      expect(logged).toContain("hooks/useFederationLookup.ts");
+      expect(logged).toContain("lib/memo.ts");
     });
 
     it("does not report a fallback for files the project template does ship", async () => {

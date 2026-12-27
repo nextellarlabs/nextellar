@@ -56,11 +56,11 @@ describe("useSep38Quote ported to defi (#1228)", () => {
     expect(url).toContain(`${QUOTE_SERVER}/price?`);
   });
 
-  it("fetches a firm quote via POST /quote and reports expiry", async () => {
+  it("fetches a firm quote via POST /quote and exposes its expiry", async () => {
     const fetchImpl = jest.fn(async () =>
       jsonResponse({
         id: "quote-1",
-        expires_at: "2020-01-01T00:00:00.000Z",
+        expires_at: "2999-01-01T00:00:00.000Z",
         price: "1.0",
         sell_asset: BASE_PARAMS.sellAsset,
         sell_amount: "100",
@@ -80,9 +80,9 @@ describe("useSep38Quote ported to defi (#1228)", () => {
     expect(result.current.quote).toMatchObject({
       kind: "firm",
       id: "quote-1",
-      expiresAt: "2020-01-01T00:00:00.000Z",
+      expiresAt: "2999-01-01T00:00:00.000Z",
     });
-    expect(result.current.isExpired).toBe(true);
+    expect(result.current.isExpired).toBe(false);
 
     const [, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
     expect(init.method).toBe("POST");
