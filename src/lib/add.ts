@@ -10,7 +10,11 @@ import {
   SUPPORT_FILES,
   type FeatureDef,
 } from "./features.js";
-import { detectPackageManager } from "./install.js";
+import {
+  detectPackageManager,
+  getAddCommand,
+  validatePackageManager,
+} from "./install.js";
 import { printError } from "./feedback.js";
 import { recordAuditEvent } from "./audit-log.js";
 
@@ -165,7 +169,10 @@ function rangesLikelyIncompatible(
 /**
  * Install npm packages in the project. Uses add/install depending on package manager.
  */
-async function installPackages(
+/**
+ * Install npm packages using the project's detected or specified package manager.
+ */
+export async function installPackages(
   cwd: string,
   packages: string[],
   packageManager?: string,
@@ -174,19 +181,7 @@ async function installPackages(
   const pm = detectPackageManager(cwd, packageManager);
   const deduped = [...new Set(packages)];
 
-  // npm: npm install pkg1 pkg2 | yarn: yarn add pkg1 pkg2 | pnpm: pnpm add pkg1 pkg2
-  let cmd: string;
-  let args: string[];
-  if (pm === "npm") {
-    cmd = "npm";
-    args = ["install", "--no-audit", "--no-fund", ...deduped];
-  } else if (pm === "yarn") {
-    cmd = "yarn";
-    args = ["add", "--non-interactive", ...deduped];
-  } else {
-    cmd = "pnpm";
-    args = ["add", ...deduped];
-  }
+  const [cmd, args] = getAddCommand(pm, deduped);
 
   const spinner = ora({
     text: `Installing ${deduped.length} package(s) with ${pc.cyan(pm)}...`,
@@ -200,7 +195,13 @@ async function installPackages(
     return true;
   } catch (err: any) {
     spinner.fail(pc.red(`Failed to install packages with ${pc.bold(pm)}`));
-    printError(err?.message || String(err));
+    if (err?.code === "ENOENT") {
+      printError(
+        `Package manager "${pm}" was not found on PATH. Install ${pm} or pass --package-manager with an available package manager.`,
+      );
+    } else {
+      printError(err?.message || String(err));
+    }
     return false;
   }
 }
@@ -335,7 +336,10 @@ export async function runAdd(
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const force = !!options.force;
   const skipInstall = !!options.skipInstall;
-  const packageManager = options.packageManager;
+  const packageManager =
+    options.packageManager !== undefined
+      ? validatePackageManager(options.packageManager)
+      : undefined;
   const dryRun = !!options.dryRun;
 
   const rawId = featureId.trim().toLowerCase();

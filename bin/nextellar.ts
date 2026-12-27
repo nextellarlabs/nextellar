@@ -8,7 +8,11 @@ import gradient from "gradient-string";
 import ora from "ora";
 import { scaffold } from "../src/lib/scaffold.js";
 import { upgrade } from "../src/lib/upgrade.js";
-import { parseSizeThreshold, runDeploy, type BundleProgress } from "../src/lib/deploy.js";
+import {
+  parseSizeThreshold,
+  runDeploy,
+  type BundleProgress,
+} from "../src/lib/deploy.js";
 import { runClean } from "../src/lib/clean.js";
 import { runConfig, type ConfigAction } from "../src/lib/config-cmd.js";
 import {
@@ -16,7 +20,11 @@ import {
   NEXTELLAR_LOGO,
   printError,
 } from "../src/lib/feedback.js";
-import { detectPackageManager } from "../src/lib/install.js";
+import {
+  detectPackageManager,
+  validatePackageManager,
+  type PackageManager,
+} from "../src/lib/install.js";
 import { runInteractivePrompts } from "../src/lib/prompts.js";
 import { validateProjectName } from "../src/lib/validate.js";
 import {
@@ -174,7 +182,7 @@ program
   .option("--list", "show all available features")
   .option("--force", "overwrite existing files")
   .option("--skip-install", "skip installing npm dependencies")
-  .option("--package-manager <manager>", "npm, yarn, or pnpm")
+  .option("--package-manager <manager>", "npm, yarn, pnpm, or bun")
   .option(
     "--dry-run",
     "simulate feature addition without writing files or installing packages",
@@ -228,6 +236,17 @@ program
           );
           return await exitWithTelemetry(1);
         }
+        const rootOpts = program.opts();
+        const rawPackageManager =
+          cmdOpts.packageManager !== undefined
+            ? cmdOpts.packageManager
+            : (rootOpts.packageManager as string | undefined);
+        const skipInstall = !!(cmdOpts.skipInstall || rootOpts.skipInstall);
+        const force = !!(cmdOpts.force || rootOpts.force);
+        const normalizedPackageManager =
+          rawPackageManager !== undefined
+            ? validatePackageManager(rawPackageManager)
+            : undefined;
         if (feature.trim().toLowerCase() === "wallet-adapter") {
           if (!name || name.trim() === "") {
             printError(
@@ -239,7 +258,7 @@ program
           const { runAddWalletAdapter } =
             await import("../src/lib/add-wallet-adapter.js");
           const adapterResult = await runAddWalletAdapter(name, {
-            force: cmdOpts.force,
+            force,
             dryRun: cmdOpts.dryRun,
           });
           if (!adapterResult.success) {
@@ -251,9 +270,9 @@ program
           return;
         }
         const result = await runAdd(feature, {
-          force: cmdOpts.force,
-          skipInstall: cmdOpts.skipInstall,
-          packageManager: cmdOpts.packageManager,
+          force,
+          skipInstall,
+          packageManager: normalizedPackageManager,
           dryRun: cmdOpts.dryRun,
         });
         if (!result.success) {
@@ -823,8 +842,15 @@ program.action(async (projectName, options) => {
   let finalWallets: string[] = walletsFlagProvided
     ? splitWallets(options.wallets)
     : [];
-  let finalPackageManager: "npm" | "yarn" | "pnpm" | "bun" | undefined =
-    options.packageManager;
+  let finalPackageManager: PackageManager | undefined;
+  if (options.packageManager !== undefined) {
+    try {
+      finalPackageManager = validatePackageManager(options.packageManager);
+    } catch (err: any) {
+      printError(err.message);
+      return await exitWithTelemetry(1);
+    }
+  }
   let finalSkipInstall: boolean = options.skipInstall;
 
   if (shouldPrompt) {
@@ -832,7 +858,7 @@ program.action(async (projectName, options) => {
       initialProjectName: projectName,
       cwd: process.cwd(),
       defaultWallets,
-      packageManagerFromFlag: options.packageManager,
+      packageManagerFromFlag: finalPackageManager,
       networkFlagProvided,
       walletsFlagProvided,
       packageManagerFlagProvided,
