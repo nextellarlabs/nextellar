@@ -1,6 +1,9 @@
 'use client';
 
+import { useMessageText } from '../contexts/I18nProvider';
+
 import { useEffect, useState } from 'react';
+import Image from 'next/image';
 import { AlertCircle, Coins, RefreshCw, Wallet } from 'lucide-react';
 import { useWallet } from '../contexts';
 import { resolveAssetMetadata, type AssetMetadata } from '../lib/asset-metadata';
@@ -36,9 +39,45 @@ export interface BalanceDisplayProps {
   assetDomains?: Record<string, string>;
 }
 
-/** The native asset has no code or issuer of its own — Horizon reports it as 'native'. */
+/** The native asset has no code or issuer of its own; pool shares show their pool assets. */
 function assetCode(balance: Balance): string {
-  return balance.asset_type === 'native' ? 'XLM' : (balance.asset_code ?? 'Unknown');
+  if (balance.asset_type === 'native') return 'XLM';
+  if (balance.asset_type === 'liquidity_pool_shares') {
+    if (balance.pool_assets && balance.pool_assets.length > 0) {
+      return `${balance.pool_assets.join(' / ')} Pool`;
+    }
+    if (balance.liquidity_pool_id) {
+      return `Pool (${balance.liquidity_pool_id.slice(0, 4)}...${balance.liquidity_pool_id.slice(-4)})`;
+    }
+    return 'Liquidity Pool';
+  }
+  return balance.asset_code ?? 'Unknown';
+}
+
+function hasPositiveAmount(raw?: string): boolean {
+  if (!raw) return false;
+  const val = Number(raw);
+  return Number.isFinite(val) && val > 0;
+}
+
+function computeAvailableText(balance: Balance, reserveXlm?: string): string | null {
+  const hasSelling = hasPositiveAmount(balance.selling_liabilities);
+  const hasReserve = balance.asset_type === 'native' && reserveXlm !== undefined;
+  if (!hasSelling && !hasReserve) return null;
+
+  const total = Number(balance.balance);
+  const selling = Number(balance.selling_liabilities ?? '0');
+  const reserve = hasReserve ? Number(reserveXlm) : 0;
+  if (!Number.isFinite(total) || !Number.isFinite(selling) || !Number.isFinite(reserve)) {
+    return null;
+  }
+  const available = Math.max(0, total - selling - reserve);
+  return `Available: ${formatBalance(available.toFixed(7))}`;
+}
+
+function computeLiabilitiesText(kind: 'Buying' | 'Selling', raw?: string): string | null {
+  if (!hasPositiveAmount(raw)) return null;
+  return `${kind} liabilities: ${formatBalance(raw!)}`;
 }
 
 /**
@@ -111,10 +150,11 @@ export default function BalanceDisplay({
   fiatCurrency = 'USD',
   assetDomains = {},
 }: BalanceDisplayProps) {
+  const t = useMessageText();
   const { connected, publicKey: walletPublicKey } = useWallet();
-  const address = publicKey ?? walletPublicKey;
+  const address = publicKey ?? (connected ? walletPublicKey : null);
 
-  const { balances, loading, error, refresh } = useStellarBalances(address, {
+  const { balances, reserveXlm, loading, error, refresh } = useStellarBalances(address, {
     ...(horizonUrl ? { horizonUrl } : {}),
     pollIntervalMs,
   });
@@ -225,6 +265,32 @@ export default function BalanceDisplay({
             <span className="text-base font-medium text-gray-600 dark:text-gray-400">XLM</span>
           </p>
           {(() => {
+            const availableText = computeAvailableText(native, reserveXlm);
+            return availableText ? (
+              <p className="mt-0.5 text-xs tabular-nums text-gray-600 dark:text-gray-300">
+                {availableText}
+              </p>
+            ) : null;
+          })()}
+          {(() => {
+            const buyingText = computeLiabilitiesText('Buying', native.buying_liabilities);
+            const sellingText = computeLiabilitiesText('Selling', native.selling_liabilities);
+            return (
+              <>
+                {buyingText && (
+                  <p className="mt-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                    {buyingText}
+                  </p>
+                )}
+                {sellingText && (
+                  <p className="mt-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                    {sellingText}
+                  </p>
+                )}
+              </>
+            );
+          })()}
+          {(() => {
             const fiat = formatFiatEquivalent(
               native.balance,
               getFiatPrice?.({ code: 'XLM' }),
@@ -239,26 +305,38 @@ export default function BalanceDisplay({
 
       {assets.length > 0 && (
         <ul role="list" className="mt-4 divide-y divide-gray-100 dark:divide-gray-800">
-          {assets.map((balance) => {
+          {assets.map((balance, index) => {
             const assetInfo = metadata[`${balance.asset_code}:${balance.asset_issuer}`];
+            const availableText = computeAvailableText(balance);
+            const buyingText = computeLiabilitiesText('Buying', balance.buying_liabilities);
+            const sellingText = computeLiabilitiesText('Selling', balance.selling_liabilities);
             const fiat = formatFiatEquivalent(
               balance.balance,
               getFiatPrice?.({ code: assetCode(balance), issuer: balance.asset_issuer }),
               fiatCurrency,
             );
+            const rowKey = balance.liquidity_pool_id ?? `${balance.asset_code ?? balance.asset_type}-${balance.asset_issuer ?? index}`;
             return (
               <li
-                key={`${balance.asset_code}-${balance.asset_issuer}`}
+                key={rowKey}
                 className="flex items-center justify-between gap-4 py-3"
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-gray-900 dark:text-white">
                     {assetInfo?.name ?? assetCode(balance)}
-                    {assetInfo?.image && <img src={assetInfo.image} alt="" className="ml-2 inline-block h-5 w-5 rounded-full" />}
+                    {assetInfo?.image && (
+                      // Issuer-hosted logo on an arbitrary domain, so skip the optimizer.
+                      <Image unoptimized src={assetInfo.image} alt="" width={20} height={20} className="ml-2 inline-block h-5 w-5 rounded-full" />
+                    )}
                   </p>
                   {balance.asset_issuer && (
                     <p className="truncate text-xs text-gray-600 dark:text-gray-400">
                       {`${balance.asset_issuer.slice(0, 4)}...${balance.asset_issuer.slice(-4)}`}
+                    </p>
+                  )}
+                  {!balance.asset_issuer && balance.liquidity_pool_id && (
+                    <p className="truncate text-xs text-gray-600 dark:text-gray-400">
+                      {`${balance.liquidity_pool_id.slice(0, 4)}...${balance.liquidity_pool_id.slice(-4)}`}
                     </p>
                   )}
                 </div>
@@ -266,6 +344,26 @@ export default function BalanceDisplay({
                   <p className="text-sm font-medium tabular-nums text-gray-900 dark:text-white">
                     {formatBalance(balance.balance)}
                   </p>
+                  {availableText && (
+                    <p className="text-xs tabular-nums text-gray-600 dark:text-gray-300">
+                      {availableText}
+                    </p>
+                  )}
+                  {buyingText && (
+                    <p className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                      {buyingText}
+                    </p>
+                  )}
+                  {sellingText && (
+                    <p className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                      {sellingText}
+                    </p>
+                  )}
+                  {balance.limit && (
+                    <p className="text-xs tabular-nums text-gray-600 dark:text-gray-400">
+                      {t('wallet.balanceLimit', { amount: formatBalance(balance.limit) })}
+                    </p>
+                  )}
                   {fiat && (
                     <p className="text-xs tabular-nums text-gray-500 dark:text-gray-400">{fiat}</p>
                   )}

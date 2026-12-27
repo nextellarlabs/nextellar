@@ -426,8 +426,40 @@ describe("useTrustlines (default template)", () => {
       );
 
       expect(outcome.success).toBe(false);
-      expect(outcome.error).toBe("Transaction failed - tx_failed");
+      expect(outcome.error).toBe(
+        "The specified asset issuer account does not exist.",
+      );
       expect(mockAccountCall).toHaveBeenCalledTimes(1);
+    });
+
+    it("decodes fee-bump inner_transaction result codes in submitChangeTrustWithSecret", async () => {
+      mockSubmitTransaction.mockRejectedValue({
+        message: "Request failed with status code 400",
+        response: {
+          status: 400,
+          data: {
+            extras: {
+              result_codes: {
+                transaction: "tx_fee_bump_inner_failed",
+                inner_transaction: {
+                  transaction: "tx_failed",
+                  operations: ["op_low_reserve"],
+                },
+              },
+            },
+          },
+        },
+      });
+      const { result } = renderHook(() => useTrustlines(PUBLIC_KEY));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      const outcome = await result.current.submitChangeTrustWithSecret(
+        UNSIGNED_XDR,
+        SECRET,
+      );
+
+      expect(outcome.success).toBe(false);
+      expect(outcome.error).toMatch(/minimum reserve requirement/i);
     });
 
     it("refuses a secret belonging to a different account", async () => {

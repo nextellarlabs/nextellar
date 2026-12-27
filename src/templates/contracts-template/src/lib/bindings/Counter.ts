@@ -5,7 +5,13 @@
 
 import type { SorobanContractReturn, TypedArg } from '@/hooks/useSorobanContract';
 
+export enum CounterErrors {
+  AlreadyInitialized = 1,
+  NotInitialized = 2,
+}
+
 export interface InitializeArgs {
+  admin: string;
   initial_count: number;
 }
 
@@ -13,6 +19,7 @@ export interface AddArgs {
   amount: number;
 }
 
+export type AdminResult = string;
 export type GetCountResult = number;
 export type IncrementResult = number;
 export type DecrementResult = number;
@@ -23,9 +30,16 @@ export class CounterClient {
 
   async initialize(args: InitializeArgs): Promise<void> {
     const callArgs: TypedArg[] = [
+      { value: args.admin, type: "address" },
       { value: args.initial_count, type: "i32" },
     ];
     await this.contract.callFunction('initialize', callArgs);
+  }
+
+  async admin(): Promise<AdminResult> {
+    const callArgs: TypedArg[] = [];
+    const result = await this.contract.callFunction('admin', callArgs);
+    return result as AdminResult;
   }
 
   async getCount(): Promise<GetCountResult> {

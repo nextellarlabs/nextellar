@@ -61,6 +61,10 @@ describe("scaffold --template full", () => {
       skipInstall: true,
     });
     const dir = path.join(parent, "full-ts");
+    expect(await exists(dir, "security-headers.cjs")).toBe(true);
+    expect(
+      await fs.readFile(path.join(dir, "next.config.ts"), "utf8"),
+    ).toContain('from "./security-headers.cjs"');
 
     // default's full component set (not present in defi)
     expect(await exists(dir, "src/components/AccountSwitcher.tsx")).toBe(true);
@@ -103,6 +107,10 @@ describe("scaffold --template full", () => {
       skipInstall: true,
     });
     const dir = path.join(parent, "full-js");
+    expect(await exists(dir, "security-headers.cjs")).toBe(true);
+    expect(
+      await fs.readFile(path.join(dir, "next.config.js"), "utf8"),
+    ).toContain('from "./security-headers.cjs"');
 
     expect(await exists(dir, "src/components/AccountSwitcher.jsx")).toBe(true);
     expect(await exists(dir, "src/components/CounterDemo.jsx")).toBe(true);

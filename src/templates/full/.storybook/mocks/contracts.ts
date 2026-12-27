@@ -7,7 +7,7 @@ export class CounterClient {
 
   constructor(_contract: unknown) {}
 
-  async initialize(args: { initial_count: number }) {
+  async initialize(args: { admin?: string; initial_count: number }) {
     this.count = args.initial_count;
   }
 
