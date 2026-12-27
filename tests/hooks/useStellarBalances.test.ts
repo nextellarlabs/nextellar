@@ -28,6 +28,7 @@ await jest.unstable_mockModule("@stellar/stellar-sdk", () => ({
 const { useStellarBalances } =
   await import("../../src/templates/default/src/hooks/useStellarBalances");
 const Horizon = (await import("@stellar/stellar-sdk")).Horizon;
+const { globalHorizonRateLimiter } = await import("../../src/templates/default/src/lib/horizonRateLimiter");
 
 const ADDRESS = "GAKAESXZZO3PJPEI5FNXGFOIANZJU7NAMNU753SGVSY7GF2KK55DALUQ";
 
@@ -53,6 +54,7 @@ describe("useStellarBalances (default template)", () => {
   };
 
   beforeEach(() => {
+    globalHorizonRateLimiter.reset();
     jest.clearAllMocks();
     consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
     (Horizon.Server as unknown as jest.Mock).mockImplementation(
